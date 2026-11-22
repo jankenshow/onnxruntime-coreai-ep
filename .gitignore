@@ -45,5 +45,8 @@ xcuserdata/
 /etc/plans/
 /etc/reports/
 
+# Third-party source checkouts and their build products
+/third_packages/
+
 # Keep uv.lock, .python-version and source files.
 # Generated models, assets and validation logs live under the ignored build directories.

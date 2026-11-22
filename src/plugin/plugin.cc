@@ -13,7 +13,7 @@
 #include <optional>
 #include <mutex>
 
-static_assert(ORT_API_VERSION == 27, "This initial plugin is validated against ORT API 27");
+static_assert(ORT_API_VERSION == 25 || ORT_API_VERSION == 27, "Supported build headers: ORT API 25 or 27");
 namespace coreai_ep {
 namespace {
 constexpr auto kName = "CoreAIExecutionProvider";
@@ -164,11 +164,16 @@ struct Ep : OrtEp {
     if ((!enabled.empty() && enabled != "0" && enabled != "1") ||
         (!embedded.empty() && embedded != "0" && embedded != "1")) throw std::runtime_error("context enable/embed options must be 0 or 1");
     context_enabled = enabled == "1"; context_embedded = embedded == "1";
+#if ORT_API_VERSION < 27
+    if (context_enabled) throw std::runtime_error("EPContext export is not enabled in the ORT API 25 runtime-only build");
+#endif
     context_path = config(api, options, "ep.context_file_path");
     context_prefix = config(api, options, "ep.context_node_name_prefix");
     ort_version_supported = ORT_API_VERSION;
     GetName = [](const OrtEp*) noexcept { return kName; };
+#if ORT_API_VERSION >= 27
     GetCompiledModelCompatibilityInfo = [](OrtEp*, const OrtGraph*) noexcept { return kContextCompatibility; };
+#endif
     IsConcurrentRunSupported = [](OrtEp*, bool* supported) noexcept -> OrtStatus* {
       *supported = false; return nullptr;
     };
@@ -392,6 +397,9 @@ struct Ep : OrtEp {
     for (const auto* node : nodes) if (is_context_node(api, node)) {
       has_context = true;
       if (context_string(api, node, "source", false) != kName) continue;
+#if ORT_API_VERSION < 27
+      throw ContextError("EPContext restore is not enabled in the ORT API 25 runtime-only build");
+#endif
       restore_context(source, node);
       OrtNodeFusionOptions options{}; options.ort_version_supported = ORT_API_VERSION; options.drop_constant_initializers = true;
       check(api, ep_api.EpGraphSupportInfo_AddNodesToFuse(support, &node, 1, &options));
@@ -473,7 +481,8 @@ extern "C" __attribute__((visibility("default"))) OrtStatus* CreateEpFactories(
     const char*, const OrtApiBase* base, const OrtLogger*, OrtEpFactory** factories, size_t capacity, size_t* count) {
   *count = 0;
   const auto* api = base->GetApi(ORT_API_VERSION);
-  if (!api) return base->GetApi(1)->CreateStatus(ORT_FAIL, "Core AI EP requires ORT C API 27 or later");
+  if (!api) return base->GetApi(1)->CreateStatus(ORT_FAIL,
+      ("This Core AI EP build requires ORT C API " + std::to_string(ORT_API_VERSION) + " or later").c_str());
   return coreai_ep::guarded(*api, [&] {
     if (!capacity) throw std::runtime_error("factory output capacity is zero");
     factories[0] = new coreai_ep::Factory(*api);

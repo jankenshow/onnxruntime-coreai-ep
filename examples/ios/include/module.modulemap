@@ -1,0 +1,4 @@
+module CCoreAIValidation {
+  header "Validation.h"
+  export *
+}

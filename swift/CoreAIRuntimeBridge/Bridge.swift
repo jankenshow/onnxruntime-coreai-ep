@@ -81,7 +81,9 @@ private func validate(_ tensors: [HostTensor], names: [String],
 @c(coreai_bridge_available)
 public func available() -> Int32 {
     #if arch(arm64)
-    if #available(macOS 27, *) { return 1 }
+    #if os(macOS) || os(iOS)
+    if #available(macOS 27, iOS 27, *) { return 1 }
+    #endif
     #endif
     return 0
 }
