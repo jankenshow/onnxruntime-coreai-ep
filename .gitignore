@@ -1,0 +1,49 @@
+# CMake build directories and generated files
+/build*/
+CMakeFiles/
+CMakeCache.txt
+CMakeUserPresets.json
+cmake_install.cmake
+CTestTestfile.cmake
+install_manifest.txt
+compile_commands.json
+build.ninja
+.ninja_deps
+.ninja_log
+/Testing/
+
+# Compiled C/C++ and Swift artifacts
+*.o
+*.obj
+*.a
+*.dylib
+*.so
+*.dll
+*.exe
+*.dSYM/
+*.swiftmodule
+*.swiftdoc
+*.swiftsourceinfo
+.build/
+DerivedData/
+
+# Python environments and caches (including reference/python)
+.venv/
+.uv-cache/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# macOS and per-user Xcode state
+.DS_Store
+xcuserdata/
+*.xcuserstate
+
+# Local plans and validation records
+/etc/plans/
+/etc/reports/
+
+# Keep uv.lock, .python-version and source files.
+# Generated models, assets and validation logs live under the ignored build directories.

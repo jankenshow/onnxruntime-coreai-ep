@@ -1,0 +1,14 @@
+[project]
+name = "onnx-coreai-ep-reference"
+version = "0.1.0"
+description = "Development-only Core AI reference asset writer and IR checker"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "coreai-core==1.0.0b3",
+    "numpy==2.4.6",
+]
+
+# Kept independent of the root project: Core AI requires NumPy >=2.3,
+# while the validated ONNX fixture environment uses NumPy 1.26.
+[tool.uv]
+package = false

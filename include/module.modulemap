@@ -1,0 +1,4 @@
+module CCoreAIBridge {
+  header "coreai_ep/bridge.h"
+  export *
+}

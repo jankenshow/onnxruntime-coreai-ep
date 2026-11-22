@@ -1,0 +1,15 @@
+[project]
+name = "onnx-coreai-ep-dev"
+version = "0.1.0"
+description = "ONNX fixtures and development tools for the native Core AI execution provider"
+requires-python = ">=3.11,<3.13"
+dependencies = [
+    "numpy==1.26.2",
+    "onnx==1.16.1",
+]
+
+[tool.uv]
+package = false
+# ONNX 1.16.1 provides CPython 3.12 macOS universal2 wheels. Do not fall
+# back to a source build with an unrelated local CMake / protobuf toolchain.
+no-build-package = ["onnx"]
