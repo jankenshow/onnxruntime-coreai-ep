@@ -41,7 +41,7 @@ def check(snapshot: Path, asset: Path, compile_dir: Path | None = None):
             if op.operation.name == "coreai.constant" and str(RankedTensorType(op.results[0].type).element_type) == "f32":
                 constants.append((list(RankedTensorType(op.results[0].type).shape), np.asarray(op.attributes["value"]).tobytes()))
         for name, value in graph["values"].items():
-            if value["constant"]:
+            if value["constant"] and value["dtype"] == 1:
                 assert (value["shape"], bytes.fromhex(value["data_hex"])) in constants, f"constant bits changed: {name}"
         if compile_dir:
             compile_dir.mkdir(parents=True, exist_ok=False)

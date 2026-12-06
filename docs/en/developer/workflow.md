@@ -18,8 +18,8 @@ See the [testing guide](testing.md) and [tool reference](../reference/tools.md) 
 
 | Stage | Main changes/checks |
 | --- | --- |
-| Contract | `src/graph/graph.cc`: define domain, schema, arity, attributes, types, and shapes |
-| ORT reader | `src/plugin/graph_reader.cc`: read required attributes/constants/optional inputs; it currently rejects nodes with attributes, so changing only the validator is insufficient |
+| Contract | `src/graph/operators.cc` / `src/graph/graph.cc`: define domain, schema, arity, attributes, types, and shapes |
+| ORT reader | `src/plugin/graph_reader.cc`: read required attributes/constants/optional inputs; read allowed attribute types and immutable INT64 metadata; reject unapproved attributes in the validator |
 | IR emission | Implement both diagnostic GraphIR emission and `src/compiler/native_serializer.cc` |
 | Capability | Check whole/partial graphs, fused boundaries, CPU dependencies, and implicit inputs |
 | Fixtures | Include standalone/chained/broadcast/constant/multiple-output cases, unsupported neighbors, and rejection cases |

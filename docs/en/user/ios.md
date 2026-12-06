@@ -14,7 +14,7 @@ Build the [Mac compiler-enabled configuration](../developer/build.md) into `buil
 
 ```sh
 uv sync
-uv run python tools/prepare_ios_validation.py
+uv run python tools/fixtures/prepare_ios_validation.py
 ```
 
 `build/ios-fixtures/fixtures` contains six models, six assets, relative catalogs, inputs, and independent expected outputs. Python generates Mac fixtures/reference values only; the C++ serializer runs with Python unavailable. Preparation alone does not establish iOS inference success. Reuse an existing output, or select a fresh path such as `--output build/ios-fixtures-next`.

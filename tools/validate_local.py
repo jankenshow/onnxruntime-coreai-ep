@@ -101,7 +101,16 @@ def main():
                 if values.get(key): configure.append(f"-D{key}={values[key]}")
             execute("runtime-configure", configure)
             execute("runtime-build", ["cmake", "--build", runtime_build, "--target", "coreai_ep", "--parallel", "4"])
-        suite = root / "tests" / ("context_integration.py" if args.context else ("partition_integration.py" if args.partitions else ("auto_compile_integration.py" if args.native_compile else ("native_integration.py" if args.native else "integration.py"))))
+        suite_name = "reference_integration.py"
+        if args.context:
+            suite_name = "context_integration.py"
+        elif args.partitions:
+            suite_name = "partition_integration.py"
+        elif args.native_compile:
+            suite_name = "auto_compile_integration.py"
+        elif args.native:
+            suite_name = "native_integration.py"
+        suite = root / "tests" / "integration" / suite_name
         command = [args.fixture_python.absolute(), suite, "--build", build,
                    "--output-dir", work / "integration",
                    "--timeout", str(args.timeout)]

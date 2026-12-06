@@ -10,6 +10,9 @@ Run commands from the repository root unless stated otherwise. Replace `path/to/
 2. [macOS usage, C++ integration, and EPContext](user/macos.md)
 3. [iOS preparation, device operation, and app integration](user/ios.md)
 4. [Troubleshooting](user/troubleshooting.md)
+5. [Pretrained ViT-Tiny conversion, numerical validation, and iOS execution](user/vit.md)
+
+6. [Complete SAM3 vision encoder export and validation](user/sam3-vision.md)
 
 ## Developers
 
@@ -17,6 +20,7 @@ Run commands from the repository root unless stated otherwise. Replace `path/to/
 2. [Architecture, directories, and data flow](developer/architecture.md)
 3. [Implementation changes, operator additions, and documentation](developer/workflow.md)
 4. [Tests, acceptance criteria, and results](developer/testing.md)
+5. [Validation design: ownership, baselines and migration](developer/validation-design.md)
 
 ## Reference
 

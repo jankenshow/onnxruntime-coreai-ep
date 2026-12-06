@@ -6,6 +6,22 @@
 #include <stdexcept>
 
 namespace coreai_ep {
+bool valid_partition_plan(const std::vector<PartitionNode>& nodes,const std::vector<Partition>& regions) {
+  std::map<size_t,size_t> positions;for(size_t i=0;i<nodes.size();++i)if(!positions.emplace(nodes[i].id,i).second)return false;
+  std::vector<size_t> owner(nodes.size());std::iota(owner.begin(),owner.end(),0);std::set<size_t> assigned;
+  for(size_t r=0;r<regions.size();++r) {
+    if(regions[r].empty())return false;
+    for(auto id:regions[r]){if(!positions.contains(id)||!assigned.insert(id).second)return false;owner[positions[id]]=nodes.size()+r;}
+  }
+  std::vector<std::set<size_t>> edges(nodes.size()+regions.size());std::vector<size_t> indegree(edges.size());std::set<size_t> active(owner.begin(),owner.end());
+  for(size_t i=0;i<nodes.size();++i)for(auto id:nodes[i].consumers) {
+    if(!positions.contains(id))return false;auto target=owner[positions[id]];
+    if(target!=owner[i]&&edges[owner[i]].insert(target).second)++indegree[target];
+  }
+  std::vector<size_t> ready;for(auto group:active)if(!indegree[group])ready.push_back(group);size_t count=0;
+  while(!ready.empty()){auto group=ready.back();ready.pop_back();++count;for(auto next:edges[group])if(!--indegree[next])ready.push_back(next);}
+  return count==active.size();
+}
 std::vector<Partition> grow_partitions(const std::vector<PartitionNode>& nodes,
                                       const std::function<bool(const Partition&)>& accept_merge) {
   const auto count = nodes.size();

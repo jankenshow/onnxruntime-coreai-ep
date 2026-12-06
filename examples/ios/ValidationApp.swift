@@ -93,6 +93,25 @@ private final class ValidationViewController: UIViewController {
         let fixtures = resources.appendingPathComponent("fixtures").path
         let plugin = Bundle.main.bundleURL.appendingPathComponent("Frameworks/CoreAIExecutionProvider.framework/CoreAIExecutionProvider").path
         let policy: Int32 = cpuOnly.isOn ? 1 : 0
+        let destination: URL
+        do {
+            let directory = try FileManager.default.url(for: .documentDirectory, in: .userDomainMask,
+                                                       appropriateFor: nil, create: true)
+            if let automatedRunID {
+                let runDirectory = directory.appendingPathComponent("Validation/\(automatedRunID)", isDirectory: true)
+                try FileManager.default.createDirectory(at: runDirectory, withIntermediateDirectories: true)
+                destination = runDirectory.appendingPathComponent("report.json")
+            } else {
+                destination = directory.appendingPathComponent("coreai-validation-\(UUID().uuidString).json")
+            }
+            var initial: [String: Any] = ["completed": false, "policy": cpuOnly.isOn ? "cpu_only" : "default",
+                                          "progress": ["phase": "app_start"], "cases": []]
+            if let automatedRunID { initial["run_id"] = automatedRunID }
+            try JSONSerialization.data(withJSONObject: initial).write(to: destination, options: .atomic)
+            guard setenv("COREAI_VALIDATION_PROGRESS_PATH", destination.path, 1) == 0 else {
+                throw NSError(domain: "CoreAIValidation", code: 2)
+            }
+        } catch { result.text = "Cannot initialize validation progress: \(error)"; return }
         runButton.isEnabled = false
         cpuOnly.isEnabled = false
         shareButton.isEnabled = false
@@ -120,22 +139,14 @@ private final class ValidationViewController: UIViewController {
                 report["timestamp"] = ISO8601DateFormatter().string(from: Date())
                 if let automatedRunID { report["run_id"] = automatedRunID }
                 let data = try JSONSerialization.data(withJSONObject: report, options: [.prettyPrinted, .sortedKeys])
-                let directory = try FileManager.default.url(for: .documentDirectory, in: .userDomainMask,
-                                                           appropriateFor: nil, create: true)
-                let url: URL
-                if let automatedRunID {
-                    let runDirectory = directory.appendingPathComponent("Validation/\(automatedRunID)", isDirectory: true)
-                    try FileManager.default.createDirectory(at: runDirectory, withIntermediateDirectories: true)
-                    url = runDirectory.appendingPathComponent("report.json")
-                } else {
-                    url = directory.appendingPathComponent("coreai-validation-\(UUID().uuidString).json")
-                }
+                let url = destination
                 try data.write(to: url, options: .atomic)
                 result.text = String(decoding: data, as: UTF8.self)
                 reportURL = url
                 shareButton.isEnabled = true
                 passed = report["completed"] as? Bool == true && report["coreai_direct"] as? String == "passed"
                     && report["ort_ep"] as? String == "passed"
+                    && (report["ort_cpu_reference"] == nil || report["ort_cpu_reference"] as? String == "passed")
                 print("Core AI validation report: \(url.lastPathComponent); passed=\(passed)")
             } catch { result.text = text + "\nReport save error: \(error)" }
             runButton.isEnabled = true

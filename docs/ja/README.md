@@ -10,6 +10,9 @@
 2. [macOS での利用・C++ 組込み・EPContext](user/macos.md)
 3. [iOS での準備・実機利用・アプリ組込み](user/ios.md)
 4. [トラブルシューティング](user/troubleshooting.md)
+5. [学習済み ViT-Tiny の変換・数値検証・iOS 実行](user/vit.md)
+
+6. [SAM3 vision encoder の全層書き出し・検証](user/sam3-vision.md)
 
 ## 開発者向け
 
@@ -17,6 +20,7 @@
 2. [アーキテクチャ・ディレクトリ構成・データの流れ](developer/architecture.md)
 3. [実装変更・演算追加・ドキュメント更新の手順](developer/workflow.md)
 4. [テスト・合格条件・結果の読み方](developer/testing.md)
+5. [検証・テスト設計：責任範囲・比較基準・移行計画](developer/validation-design.md)
 
 ## リファレンス
 

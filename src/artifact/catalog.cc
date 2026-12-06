@@ -31,6 +31,16 @@ Catalog::Catalog(const std::filesystem::path& manifest) : directory_(std::filesy
     throw std::runtime_error("invalid artifact catalog version or entries");
   schema_version_ = version.get<int>();
   entries_ = document.at("entries");
+  if(document.contains("regions")) {
+    if(schema_version_!=2 || !document["regions"].is_array())throw std::runtime_error("named catalog regions require schema 2");
+    std::set<std::string> outputs,keys;
+    for(const auto& region:document["regions"]) {
+      CatalogRegion item{region.at("key").get<std::string>(),region.at("node_outputs").get<std::vector<std::string>>()};
+      if(!entries_.contains(item.key)||!keys.insert(item.key).second||item.node_outputs.empty())throw std::runtime_error("invalid catalog region key or empty region");
+      for(const auto& output:item.node_outputs)if(output.empty()||!outputs.insert(output).second)throw std::runtime_error("overlapping or empty catalog region outputs");
+      regions_.push_back(std::move(item));
+    }
+  }
 }
 std::optional<Artifact> Catalog::find(const Graph& graph) const {
   // Schema 1 remains readable, using its original order-sensitive identity.

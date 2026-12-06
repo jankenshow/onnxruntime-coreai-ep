@@ -27,7 +27,8 @@ struct Graph {
   std::vector<std::string> inputs, outputs;
   std::vector<Node> nodes;
   int64_t opset = 17;
-  nlohmann::json json() const;
+  // include_data=false is hash metadata only, not a complete GraphIR snapshot.
+  nlohmann::json json(bool include_data = true) const;
   static Graph from_json(const nlohmann::json& document);
   void validate() const;
   std::string fingerprint() const;
@@ -39,7 +40,15 @@ struct Graph {
 };
 size_t element_count(const Shape& shape);
 Shape broadcast_shape(const Shape& a, const Shape& b);
+// INT64 tensors are accepted only as immutable shape/index metadata.
+std::vector<int64_t> constant_integers(const Value& value);
+int64_t normalize_axis(int64_t axis, size_t rank);
+Shape infer_node_shape(const Node& node, const std::map<std::string, Value>& values);
+std::vector<Shape> infer_node_shapes(const Node& node, const std::map<std::string, Value>& values);
+struct StaticSlice { Shape starts, ends, steps, shape; };
+StaticSlice static_slice(const Node& node, const std::map<std::string, Value>& values);
 std::string sha256(const std::vector<uint8_t>& bytes);
+std::string sha256(const void* data, size_t size);
 std::string directory_hash(const std::filesystem::path& directory);
 std::string read_text(const std::filesystem::path& path);
 void write_text(const std::filesystem::path& path, const std::string& text);

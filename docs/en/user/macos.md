@@ -10,7 +10,7 @@ Use `build/release` from the [build guide](../developer/build.md), and run comma
 
 ```sh
 mkdir -p build/models
-uv run python tests/generate_onnx.py build/models
+uv run python tests/fixtures/generate_onnx.py build/models
 build/release/coreai_ep_smoke \
   build/release/libonnxruntime_providers_coreai.dylib \
   build/models/mlp.onnx \

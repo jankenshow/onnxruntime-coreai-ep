@@ -30,8 +30,8 @@ std::string read_value(const OrtApi& api, const OrtValueInfo* value, Graph& grap
     check(api, api.ValueInfo_GetInitializerValue(value, &initializer));
     if (initializer) { result.constant = true; result.overridable = false; }
   }
-  if (result.dtype != 1) throw std::runtime_error("only FP32 is supported");
-  const auto bytes = element_count(result.shape) * sizeof(float);
+  if (result.dtype != 1 && !(result.dtype == 7 && result.constant)) throw std::runtime_error("only FP32 runtime tensors and INT64 constant metadata are supported");
+  const auto bytes = element_count(result.shape) * (result.dtype == 7 ? 8 : sizeof(float));
   if (result.constant) {
     const OrtValue* initializer = nullptr;
     check(api, api.ValueInfo_GetInitializerValue(value, &initializer));
@@ -124,7 +124,29 @@ Graph read_graph(const OrtApi& api, const OrtGraph* source, bool fused_immutable
     size_t attributes = 0, implicit = 0;
     check(api, api.Node_GetNumAttributes(source_node, &attributes));
     check(api, api.Node_GetNumImplicitInputs(source_node, &implicit));
-    if (attributes || implicit) throw std::runtime_error("attributes or nested scope are not supported");
+    if (implicit) throw std::runtime_error("nested scope is not supported");
+    std::vector<const OrtOpAttr*> attrs(attributes);
+    check(api, api.Node_GetAttributes(source_node, attrs.data(), attrs.size()));
+    for (const auto* attr : attrs) {
+      const char* name = nullptr; OrtOpAttrType type;
+      check(api, api.OpAttr_GetName(attr, &name));
+      check(api, api.OpAttr_GetType(attr, &type));
+      size_t bytes = 0;
+      // ReadOpAttr reports the required byte count with an undersized buffer.
+      if (auto* status = api.ReadOpAttr(attr, type, nullptr, 0, &bytes)) api.ReleaseStatus(status);
+      if (bytes > 65536) throw std::runtime_error("attribute exceeds metadata limit");
+      std::vector<int64_t> buffer((bytes + 7) / 8 + 1);
+      check(api, api.ReadOpAttr(attr, type, buffer.data(), bytes, &bytes));
+      if (type == ORT_OP_ATTR_INT && bytes == 8) node.attributes[name] = buffer[0];
+      else if (type == ORT_OP_ATTR_FLOAT && bytes == 4) {
+        float value; std::memcpy(&value, buffer.data(), 4); node.attributes[name] = value;
+      } else if (type == ORT_OP_ATTR_INTS && bytes % 8 == 0) {
+        node.attributes[name] = std::vector<int64_t>(buffer.begin(), buffer.begin() + bytes / 8);
+      } else if (type == ORT_OP_ATTR_STRING) {
+        auto* text = reinterpret_cast<const char*>(buffer.data());
+        node.attributes[name] = std::string(text, bytes && text[bytes-1] == '\0' ? bytes-1 : bytes);
+      } else throw std::runtime_error("unsupported attribute type");
+    }
     for (bool inputs : {true, false}) {
       size_t size = 0;
       check(api, inputs ? api.Node_GetNumInputs(source_node, &size) : api.Node_GetNumOutputs(source_node, &size));
@@ -132,6 +154,9 @@ Graph read_graph(const OrtApi& api, const OrtGraph* source, bool fused_immutable
       check(api, inputs ? api.Node_GetInputs(source_node, values.data(), size) : api.Node_GetOutputs(source_node, values.data(), size));
       for (const auto* value : values) (inputs ? node.inputs : node.outputs).push_back(read_value(api, value, graph, fused_immutable_initializers));
     }
+    // Canonicalize omitted trailing optional operands (e.g. Pad's value).
+    if(node.op=="Pad"||node.op=="Slice"||node.op=="Squeeze"||node.op=="Split"||node.op=="Conv"||node.op=="ConvTranspose"||node.op=="Gemm")
+      while(!node.inputs.empty()&&node.inputs.back().empty())node.inputs.pop_back();
     graph.nodes.push_back(std::move(node));
   }
   graph.validate();

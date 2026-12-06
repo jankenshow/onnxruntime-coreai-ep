@@ -14,7 +14,11 @@ Prefix EP-specific keys with `ep.CoreAIExecutionProvider.`.
 | `artifact_manifest` | Catalog JSON path | Precompiled mode only; without it ordinary precompiled graphs are not claimed; incompatible with native mode |
 | `cache_dir` | Writable directory | Required in native mode; incompatible with precompiled mode |
 | `compute_policy` | `default` (default) / `cpu_only` | Policy inside Core AI, not a switch to ORT CPU EP |
+| `model_cache` | `retain` (default) / `per_run` | retain keeps loaded Core AI models; per_run loads at partition execution and releases after the Run |
 | `capture_dir` | Development snapshot directory | Writes graph JSON/MLIR including constants and weights |
+| `boundary_dir` | Fresh directory for mixed-model validation | Saves the actual FP32 tensors per fused region, ORT name, position and invocation. Disabled by default. |
+| `assignment_dir` | Empty directory for one validation job | Records boundary outputs, the selected asset SHA-256 and function, and node domains, operators and output names for each partition passed to EP compilation |
+| `capture_scope` | `all` (default) / `full` / `regions` | Full-graph snapshots or named-region coverage / DAG planning without execution |
 
 Unknown modes/policies, a missing native cache, or combining native mode with a manifest are errors. CPU fallback for unsupported graphs is distinct from Compile/Run failures. There is no guarantee that a failed Compile/Run is retried on CPU.
 
@@ -49,3 +53,5 @@ Resolve the functions in [stats.h](../../../include/coreai_ep/stats.h), for exam
 | `coreai_ep_get_compile_stats_v1` | `generated_assets`, `cache_hits`, `repaired_entries` |
 
 Counters accumulate within the plugin. Use before/after deltas for independent checks. Use the structure specified by each ABI; do not append fields to replace the original stats structure.
+
+Named-region catalogs use an optional schema-2 `regions` array declaring each key and all node output names. Fingerprints, checksums, and the joint quotient DAG are validated before assignment; overlapping or cyclic regions are rejected. Use ORT_DISABLE_ALL. EPContext export is disabled for named-region catalogs.

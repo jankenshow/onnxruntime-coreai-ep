@@ -15,7 +15,7 @@
 | `src/runtime` | Swift bridge の同期ラッパーとモデル寿命 |
 | `swift/CoreAIRuntimeBridge` | Core AI の async load / run、tensor 変換、C ABI |
 | `include/coreai_ep` | GraphIR、runtime、bridge、統計等の宣言 |
-| `tools` | C++ CLI と host 検証・準備ツール |
+| [`tools/`](../../../tools/README.md) | C++ CLI とホスト側の検証・準備ツール |
 | `scripts` | ORT の取得・コピー・build、署名と実機操作 |
 | `examples` | C++ ORT クライアントと iOS 検証アプリ |
 | `tests` | 契約・分割・保存・実 ORT / Core AI 統合テスト |
@@ -45,6 +45,8 @@ flowchart LR
 
 意味変換に PyTorch を介しません。製品の変換・推論経路は Python や変換 CLI の subprocess を呼びません。
 
+[検証設計](validation-design.md)では、受領ONNXのCPU出力を主基準に、GraphIR取込み、native lowering、EP統合を分けて検査します。ONNX→PyTorch→Core AIを使う場合は別の任意参照経路であり、現行の製品経路ではありません。
+
 ## GraphIR と serializer
 
 GraphIR は接続、型・shape、定数バイト、入出力境界を持ちます。対応演算の属性・arity・schema と shape を検証してから出力します。snapshot fingerprint は元の境界順を保持し、catalog fingerprint は operand 順を保持しながら境界配列や独立ノード順を正規化します。
@@ -72,3 +74,9 @@ iOS API 25 ではこの経路を明示的に無効化し、catalog による事�
 - [ORT iOS ビルド](https://onnxruntime.ai/docs/build/ios.html)
 
 上流の資料と、本 EP が現在対応・検証している機能は分けて確認してください。
+
+ViT 拡張の形状・属性契約は `src/graph/operators.cc` に分離しています。runtime tensor は FP32、INT64 定数は shape/index metadata のみです。catalog fingerprint は ORT が補完する省略時属性も正規化します。ホスト専用の ONNX 入力固定・定数化と、native serializer の責務の境界は [ViT 検証](../user/vit.md)に記載しています。
+
+SAM3 vision は1つの全体ONNXを34個の事前生成アセットに割り当てます。named-region catalog、融合後DAGの検査、バイナリfixture、直接34段chainとCPU参照sessionを先に解放する検証については [SAM3 vision](../user/sam3-vision.md)を参照してください。
+
+重みを含む指紋とアセット checksum は逐次ハッシュし、既存の canonical JSON / catalog key と互換にします。Compile で照合を終えた後の実行状態は `RuntimeSignature` に入出力名・shape・dtype だけを保持し、元の重みと内部graphを複製保持しません。EPContext export用のgraphは保存完了まで別に保持します。`model_cache=per_run` はロード済みCore AIモデルの保持を避ける設定です。

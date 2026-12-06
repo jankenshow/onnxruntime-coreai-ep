@@ -18,4 +18,6 @@ using Partition = std::vector<size_t>;
 std::vector<Partition> grow_partitions(
     const std::vector<PartitionNode>& nodes,
     const std::function<bool(const Partition&)>& accept_merge = {});
+// Validate a complete set of precompiled contractions together, including CPU edges.
+bool valid_partition_plan(const std::vector<PartitionNode>& nodes, const std::vector<Partition>& regions);
 }  // namespace coreai_ep

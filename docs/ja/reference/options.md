@@ -14,7 +14,11 @@ EP 固有のキーには `ep.CoreAIExecutionProvider.` を付けます。
 | `artifact_manifest` | catalog JSON のパス | precompiled 用。未指定なら通常 graph の事前アセットを取得しない。native と併用不可 |
 | `cache_dir` | 書込み可能なディレクトリ | native で必須。precompiled と併用不可 |
 | `compute_policy` | `default`（既定）/ `cpu_only` | Core AI 内部の実行 policy。CPU EP へ切り替える設定ではない |
+| `model_cache` | `retain`（既定）/ `per_run` | retainはロード済みCore AIモデルを保持。per_runはpartition実行時にロードし、実行終了時に解放 |
 | `capture_dir` | 開発用 snapshot 保存先 | graph の定数・重みを含む JSON / MLIR を保存 |
+| `boundary_dir` | 混在モデル検証用の新規ディレクトリ | 各融合区間の実入力・実出力をORTの名前・位置・反復別にFP32で保存。既定は無効 |
+| `assignment_dir` | v2検証で用意する実行ごとの空ディレクトリ | ORTがEPに渡した区間ごとに境界出力名、使用アセットのSHA-256と関数、各ノードのドメイン・演算子・出力値名をJSONに記録 |
+| `capture_scope` | `all`（既定）/ `full` / `regions` | fullは全graphのsnapshot、regionsはnamed catalogの被覆・DAG検査のみで実行しない |
 
 未知の mode / policy、native の cache 不足、manifest と native の併用はエラーになります。未対応 graph の CPU フォールバックと、Compile / Run の失敗は区別します。Compile / Run 失敗を CPU で再実行する保証はありません。
 
@@ -49,3 +53,5 @@ native cache は compiler identity と graph fingerprint をキーにし、lock 
 | `coreai_ep_get_compile_stats_v1` | `generated_assets`, `cache_hits`, `repaired_entries` |
 
 カウンタは plugin 内の累積値です。独立した検証には実行前後の差分を使います。ABI ごとに定義された構造体を使い、元の stats 構造体へフィールドを追加して置き換えないでください。
+
+named-region catalog は schema2 の任意 `regions` 配列を使い、各領域の key と全node出力名を宣言します。全領域の fingerprint・checksum と同時融合後のDAGを検査してから割り当て、重複や循環を拒否します。最適化は ORT_DISABLE_ALL が前提です。named-region catalog の EPContext export は無効です。

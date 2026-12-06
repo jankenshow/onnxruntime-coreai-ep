@@ -30,4 +30,4 @@ iOS は Mac でアセットを準備し、ORT XCFramework を取り込んでか�
 
 `--prepare-only`、Session 作成、ビルド、インストールの成功だけでは Core AI 推論成功にはなりません。数値比較と Core AI partition / Run 数を確認します。`cpu_only` も Core AI runtime を実行する設定です。`default` の成功だけでは GPU / ANE の使用を証明できません。
 
-Add / MatMul / Relu 以外を含むモデルは、未対応部分を ORT の CPU EP が担当します。[対応条件](../reference/operators.md)を確認してから実モデルを試してください。
+未対応演算は ORT の CPU EP が担当します。ViT 向け拡張は [専用の検証手順](vit.md)を参照してください。[対応条件](../reference/operators.md)を確認してから実モデルを試してください。

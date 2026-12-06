@@ -1,0 +1,10 @@
+[
+  {"name":"legacy-fp32-rounding", "actual":"3a85b232", "reference":"37a7c5ac", "atol":0.001, "rtol":0.001, "numeric":false, "bits":false},
+  {"name":"below-bound", "actual":"3f7fffff", "reference":"00000000", "atol":1, "rtol":0, "numeric":true, "bits":false},
+  {"name":"at-bound", "actual":"3f800000", "reference":"00000000", "atol":1, "rtol":0, "numeric":true, "bits":false},
+  {"name":"above-bound", "actual":"3f800001", "reference":"00000000", "atol":1, "rtol":0, "numeric":false, "bits":false},
+  {"name":"one-ulp", "actual":"3f800001", "reference":"3f800000", "atol":0.001, "rtol":0.001, "numeric":true, "bits":false},
+  {"name":"signed-zero", "actual":"80000000", "reference":"00000000", "atol":0, "rtol":0, "numeric":true, "bits":false},
+  {"name":"nonfinite", "actual":"7fc00001", "reference":"7fc00001", "atol":0, "rtol":0, "numeric":false, "bits":false},
+  {"name":"identical", "actual":"40000000", "reference":"40000000", "atol":0, "rtol":0, "numeric":true, "bits":true}
+]

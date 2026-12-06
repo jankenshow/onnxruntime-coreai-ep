@@ -7,14 +7,17 @@ struct Artifact {
   std::string digest, function;
   std::vector<std::string> inputs, outputs;
 };
+struct CatalogRegion { std::string key; std::vector<std::string> node_outputs; };
 class Catalog {
  public:
   explicit Catalog(const std::filesystem::path& manifest);
   std::optional<Artifact> find(const Graph& graph) const;
+  const std::vector<CatalogRegion>& regions() const { return regions_; }
  private:
   std::filesystem::path directory_;
   int schema_version_ = 0;
   nlohmann::json entries_;
+  std::vector<CatalogRegion> regions_;
 };
 void register_artifact(const Graph& graph, const std::filesystem::path& asset,
                        const std::filesystem::path& manifest,

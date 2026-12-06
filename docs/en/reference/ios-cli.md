@@ -26,6 +26,7 @@ uv run python scripts/build_onnxruntime_ios.py \
 | `--team ID` | Automatically sign the app; omitted: unsigned build; requires with-validation-app |
 | `--bundle-id ID` | Override app identifier; requires with-validation-app |
 | `--jobs N` | Positive parallel-job count; default 4 |
+| `--increased-memory-limit` | With the validation app, explicitly request a higher memory limit when needed; disabled by default |
 | `--dry-run` | Print commands without cloning/building/copying |
 
 | Location | Contents |
@@ -59,7 +60,7 @@ uv run python scripts/ios_device.py smoke --device DEVICE_ID
 | `deploy` | Build then install; requires team and device |
 | `launch` | Launch normal UI without automatic validation |
 | `run` | Validate one policy and collect JSON |
-| `smoke` | Validate/collect CPU-only then default; stop on first failure |
+| `smoke` | Validate/collect CPU-only then default; check both even after one fails, then return failure |
 | `collect` | Retrieve/check an existing report; requires run-id |
 
 | Argument | Default/use |
@@ -71,12 +72,15 @@ uv run python scripts/ios_device.py smoke --device DEVICE_ID
 | `--app path` | Signed `.app` for install; defaults to generated output below; custom app rejected for build/deploy |
 | `--xcframework path` | Package for build/deploy; defaults to user-prepared `third_packages/onnxruntime-ios/onnxruntime.xcframework` |
 | `--jobs N` | Build parallelism; default 4 |
+| `--increased-memory-limit` | Explicit request for build/deploy when needed; disabled by default and not required for signing/install acceptance |
 | `--timeout seconds` | Device-command limit; default 180; build limit 1800 seconds |
 | `--run-id ID` | Explicit run ID or required collect ID; incompatible with smoke |
 | `--policy cpu_only\|default` | Run policy, default cpu_only; smoke always runs both |
 | `--dry-run` | Print commands without executing |
 
 The generated app is `build/ios-app/examples/ios/Release-iphoneos/coreai_ios_validation.app`.
+
+Add `--increased-memory-limit` to `deploy` only when a higher app memory limit is needed. It maps to CMake `COREAI_IOS_INCREASED_MEMORY_LIMIT=ON`. Normal CLI builds explicitly set OFF, clearing any prior ON configuration. This entitlement requests an increased limit on supported devices and does not guarantee unlimited memory. See [Apple's specification](https://developer.apple.com/documentation/bundleresources/entitlements/com.apple.developer.kernel.increased-memory-limit).
 
 ## Keep personal settings outside Git
 
@@ -107,3 +111,7 @@ uv run python scripts/ios_device.py smoke --device DEVICE_ID --timeout 600
 Only automation passes `COREAI_VALIDATION_RUN_ID` and `COREAI_VALIDATION_POLICY` into the app. It saves `Documents/Validation/<run-id>/report.json` and exits; normal launch keeps the manual UI. Run IDs contain 1–100 ASCII letters/digits/underscores/hyphens.
 
 Logs, collected JSON, and `summary.json` go under `build/ios-device/<timestamp>-<id>`. Deploy success means installation success. Inference acceptance for smoke/run requires matching run ID/policy, both direct Core AI and ORT success, and all nine cases. Collection is attempted after abnormal exits too. Hangs or crashes before saving may leave no report; inspect the console log.
+
+`--fixtures path/to/fixtures` packages and validates a prepared custom suite. Omitting it retains the original nine-case acceptance gate. See the [complete ViT workflow](../user/vit.md).
+
+New `smoke` requests persist both launch IDs in the original journal’s `smoke-request.json`. A later `collect` resolves that launch ID to its request, checks the observed application termination and updates `smoke-result.json` in the original journal. A missing policy, mismatched report or signal termination gives exit 2. With both reports present, a normal validation failure gives 1 and two passes give 0. The iOS app currently uses the v1 numerical protocol.

@@ -15,7 +15,7 @@
 | `src/runtime` | Synchronous Swift-bridge wrapper and model lifetime |
 | `swift/CoreAIRuntimeBridge` | Core AI async load/run, tensor conversion, C ABI |
 | `include/coreai_ep` | GraphIR, runtime, bridge, and statistics declarations |
-| `tools` | C++ CLIs and host validation/preparation tools |
+| [`tools/`](../../../tools/README.md) | C++ CLIs and host validation/preparation tools |
 | `scripts` | ORT checkout/import/build, signing, and device operations |
 | `examples` | C++ ORT client and iOS validation app |
 | `tests` | Contracts, partitions, serialization, real ORT/Core AI integration |
@@ -45,6 +45,8 @@ flowchart LR
 
 Semantic conversion does not pass through PyTorch. Product compilation/inference does not invoke Python or conversion-CLI subprocesses.
 
+The [validation design](validation-design.md) uses the received ONNX's CPU outputs to test GraphIR ingestion, native lowering and EP integration separately. ONNX→PyTorch→Core AI, if used, is an optional reference path, not the current product path.
+
 ## GraphIR and serializer
 
 GraphIR stores connectivity, types/shapes, constant bytes, and boundaries. It validates operator attributes, arity, schema, and shapes before emission. Snapshot fingerprints retain original boundary order; catalog fingerprints preserve operand order while normalizing boundary arrays and independent-node ordering.
@@ -72,3 +74,9 @@ iOS API 25 explicitly disables this path and uses catalog-based precompiled infe
 - [ORT iOS builds](https://onnxruntime.ai/docs/build/ios.html)
 
 Distinguish upstream capabilities from the subset currently implemented and validated by this EP.
+
+ViT shape and attribute contracts live in `src/graph/operators.cc`. Runtime tensors remain FP32; INT64 constants are shape/index metadata only. Catalog fingerprints also normalize schema defaults materialized by ORT. See [ViT validation](../user/vit.md) for the boundary between host ONNX specialization / constant folding and native serialization.
+
+SAM3 vision maps one complete ONNX to 34 precompiled assets. See [SAM3 vision](../user/sam3-vision.md) for named-region catalogs, quotient DAG checks, binary fixtures, direct stage chaining, and sequential CPU reference lifetime.
+
+Weight fingerprints and asset checksums are streamed while preserving existing canonical JSON / catalog keys. After Compile verifies an artifact, runtime state keeps only boundary names, shapes and dtypes in `RuntimeSignature`, without retaining initializer copies or internal graphs. EPContext export graphs remain separate until saving completes. `model_cache=per_run` avoids retaining loaded Core AI models.

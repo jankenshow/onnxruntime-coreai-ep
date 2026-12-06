@@ -187,10 +187,33 @@ def import_xcframework(source, *, dry_run=False):
     return XCFRAMEWORK / device
 
 
-def build_validation_app(framework, *, jobs, dry_run=False, team=None, bundle_id=None):
-    fixtures = ROOT / "build/ios-fixtures/fixtures"
-    if dry_run or not (fixtures / "suite.json").is_file():
-        run([sys.executable, ROOT / "tools/prepare_ios_validation.py"], dry_run=dry_run)
+def validate_fixture_bundle(fixtures, app):
+    bundled=app/"fixtures"
+    if not (bundled/"suite.json").is_file() or (bundled/"suite.json").read_bytes()!=(fixtures/"suite.json").read_bytes():
+        raise RuntimeError("Built app does not contain the requested fixture suite")
+    source_files={p.relative_to(fixtures):p for p in fixtures.rglob("*") if p.is_file()}
+    bundled_files={p.relative_to(bundled):p for p in bundled.rglob("*") if p.is_file()}
+    if set(source_files)!=set(bundled_files):
+        raise RuntimeError("Built app fixture file set differs from the requested suite")
+    for relative,source in source_files.items():
+        if source.stat().st_size!=bundled_files[relative].stat().st_size:
+            raise RuntimeError("Built app fixture byte count mismatch")
+    for source in fixtures.rglob("main.hash"):
+        target=bundled/source.relative_to(fixtures)
+        if not target.is_file() or target.read_bytes()!=source.read_bytes():
+            raise RuntimeError("Built app contains a missing or stale native asset")
+        bytecode=source.with_name("main.mlirb");copied=target.with_name("main.mlirb")
+        if not copied.is_file() or copied.stat().st_size!=bytecode.stat().st_size:
+            raise RuntimeError("Built app native bytecode size mismatch")
+
+
+def build_validation_app(framework, *, jobs, dry_run=False, team=None, bundle_id=None, fixtures=None, increased_memory_limit=False):
+    custom = fixtures is not None
+    fixtures = Path(fixtures).resolve() if custom else ROOT / "build/ios-fixtures/fixtures"
+    if custom and not dry_run and not (fixtures / "suite.json").is_file():
+        raise RuntimeError("Custom --fixtures must contain a prepared suite.json")
+    if not custom and (dry_run or not (fixtures / "suite.json").is_file()):
+        run([sys.executable, ROOT / "tools/fixtures/prepare_ios_validation.py"], dry_run=dry_run)
     app_build = ROOT / "build/ios-app"
     configure = ["cmake", "-S", ROOT, "-B", app_build, "-G", "Xcode", "-DCMAKE_SYSTEM_NAME=iOS",
          "-DCMAKE_OSX_SYSROOT=iphoneos", "-DCMAKE_OSX_ARCHITECTURES=arm64", "-DCMAKE_OSX_DEPLOYMENT_TARGET=27.0",
@@ -198,6 +221,7 @@ def build_validation_app(framework, *, jobs, dry_run=False, team=None, bundle_id
          "-DCOREAI_BUILD_TOOLS=OFF", "-DCOREAI_BUILD_NATIVE_SERIALIZER=OFF", "-DCOREAI_BUILD_NATIVE_PROBE=OFF",
          "-DCOREAI_ENABLE_NATIVE_COMPILATION=OFF",
          "-DCOREAI_BUILD_IOS_VALIDATION=ON", f"-DCOREAI_IOS_FIXTURES={fixtures}",
+         f"-DCOREAI_IOS_INCREASED_MEMORY_LIMIT={'ON' if increased_memory_limit else 'OFF'}",
          f"-DORT_INCLUDE_DIR={framework / 'Headers'}",
          f"-DCOREAI_IOS_ORT_FRAMEWORK={framework}"]
     if bundle_id:
@@ -210,6 +234,9 @@ def build_validation_app(framework, *, jobs, dry_run=False, team=None, bundle_id
     run(["xcodebuild", "-project", app_build / "onnx_coreai_ep.xcodeproj", "-scheme", "coreai_ios_validation",
          "-configuration", "Release", "-destination", "generic/platform=iOS", "-derivedDataPath", app_build / "DerivedData",
          "-jobs", str(jobs), *signing, "build"], dry_run=dry_run)
+    if not dry_run:
+        validate_fixture_bundle(fixtures,app_build/"examples/ios/Release-iphoneos/coreai_ios_validation.app")
+
 
 
 def main():
@@ -217,6 +244,8 @@ def main():
     parser.add_argument("--jobs", type=int, default=4, help="Parallel build jobs (default: 4)")
     parser.add_argument("--xcframework", type=Path, help="Copy/reuse an existing ORT 1.25.1 XCFramework instead of cloning/building")
     parser.add_argument("--with-validation-app", action="store_true", help="Also configure/build the validation app (signed when --team is given)")
+    parser.add_argument("--fixtures", type=Path, help="Prepared custom validation fixtures (e.g. ViT)")
+    parser.add_argument("--increased-memory-limit", action="store_true", help="Opt in to a higher app memory limit on supported devices; requires --with-validation-app")
     parser.add_argument("--team", help="Apple development Team ID: sign the validation app automatically")
     parser.add_argument("--bundle-id", help="Override the validation app bundle identifier")
     parser.add_argument("--dry-run", action="store_true", help="Print commands without cloning or building")
@@ -225,8 +254,8 @@ def main():
         parser.error("--jobs must be positive")
     if args.team and not re.fullmatch(r"[A-Z0-9]{10}", args.team):
         parser.error("--team must be a 10-character Apple Team ID")
-    if (args.team or args.bundle_id) and not args.with_validation_app:
-        parser.error("--team/--bundle-id require --with-validation-app")
+    if (args.team or args.bundle_id or args.fixtures or args.increased_memory_limit) and not args.with_validation_app:
+        parser.error("--team/--bundle-id/--fixtures/--increased-memory-limit require --with-validation-app")
     if not args.dry_run and platform.system() != "Darwin":
         parser.error("An iOS build requires macOS and Xcode")
     report = {"completed": False, "repository": REPOSITORY, "tag": TAG, "runtime_inference": "not_run",
@@ -257,7 +286,8 @@ def main():
         report["device_framework"] = relative(device_framework)
         if args.with_validation_app:
             report["validation_app"] = "not_completed"
-            build_validation_app(device_framework, jobs=args.jobs, dry_run=args.dry_run, team=args.team, bundle_id=args.bundle_id)
+            build_validation_app(device_framework, jobs=args.jobs, dry_run=args.dry_run, team=args.team, bundle_id=args.bundle_id, fixtures=args.fixtures, increased_memory_limit=args.increased_memory_limit)
+            report["increased_memory_limit_requested"] = args.increased_memory_limit
             report["validation_app"] = ("signed_build_passed" if args.team else "unsigned_build_passed") if not args.dry_run else "dry_run"
         report["completed"] = not args.dry_run
         print("Framework: " + relative(device_framework))

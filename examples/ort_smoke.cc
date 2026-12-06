@@ -12,8 +12,8 @@
 
 int main(int argc, char** argv) {
   try {
-    if (argc < 3) throw std::runtime_error("Usage: coreai_ep_smoke plugin.dylib model.onnx [--manifest file | --cache-dir dir] [--compile-mode precompiled_only|native] [--capture dir] [--expected-partitions N] [--expected-generations N] [--expected-hits N] [--expected-repairs N] [--repeat N] [--cpu-only 0|1] [--optimization disabled|basic] [--export-context file] [--context-embed 0|1] [--context-base file] [--from-memory 0|1] [--session-only 0|1] [--reference-model original.onnx]");
-    std::string manifest, capture, cache_dir, compile_mode, optimization = "disabled", export_context, session_context, context_base, reference_model, context_prefix;
+    if (argc < 3) throw std::runtime_error("Usage: coreai_ep_smoke plugin.dylib model.onnx [--manifest file | --cache-dir dir] [--compile-mode precompiled_only|native] [--capture dir] [--capture-scope all|full|regions] [--expected-partitions N] [--expected-generations N] [--expected-hits N] [--expected-repairs N] [--repeat N] [--model-cache retain|per_run] [--cpu-only 0|1] [--optimization disabled|basic] [--export-context file] [--context-embed 0|1] [--context-base file] [--from-memory 0|1] [--session-only 0|1] [--reference-model original.onnx]");
+    std::string capture_scope, manifest, capture, cache_dir, compile_mode, optimization = "disabled", export_context, session_context, context_base, reference_model, context_prefix, model_cache;
     int expected = -1, repeats = 3;
     int expected_generations = -1, expected_hits = -1, expected_repairs = -1;
     bool cpu_only = false, context_embed = false, from_memory = false, session_only = false;
@@ -21,7 +21,9 @@ int main(int argc, char** argv) {
       if (i + 1 >= argc) throw std::runtime_error("missing option value");
       const std::string key(argv[i]);
       if (key == "--manifest") manifest = argv[i + 1];
+      else if(key=="--model-cache")model_cache=argv[i+1];
       else if (key == "--capture") capture = argv[i + 1];
+      else if(key == "--capture-scope") capture_scope=argv[i+1];
       else if (key == "--cache-dir") cache_dir = argv[i + 1];
       else if (key == "--compile-mode") compile_mode = argv[i + 1];
       else if (key == "--export-context") export_context = argv[i + 1];
@@ -70,6 +72,8 @@ int main(int argc, char** argv) {
     Ort::SessionOptions options;
     options.SetGraphOptimizationLevel(optimization_level).SetIntraOpNumThreads(1).SetInterOpNumThreads(1);
     if (!manifest.empty()) options.AddConfigEntry("ep.CoreAIExecutionProvider.artifact_manifest", manifest.c_str());
+    if(!model_cache.empty())options.AddConfigEntry("ep.CoreAIExecutionProvider.model_cache",model_cache.c_str());
+    if(!capture_scope.empty()) options.AddConfigEntry("ep.CoreAIExecutionProvider.capture_scope",capture_scope.c_str());
     if (!capture.empty()) options.AddConfigEntry("ep.CoreAIExecutionProvider.capture_dir", capture.c_str());
     if (!cache_dir.empty()) options.AddConfigEntry("ep.CoreAIExecutionProvider.cache_dir", cache_dir.c_str());
     if (!compile_mode.empty()) options.AddConfigEntry("ep.CoreAIExecutionProvider.compile_mode", compile_mode.c_str());

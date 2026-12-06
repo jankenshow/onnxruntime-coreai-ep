@@ -14,7 +14,7 @@
 
 ```sh
 uv sync
-uv run python tools/prepare_ios_validation.py
+uv run python tools/fixtures/prepare_ios_validation.py
 ```
 
 `build/ios-fixtures/fixtures` に6モデル、6アセット、相対 catalog、入力と独立期待値を保存します。Python は Mac の fixture / 期待値生成だけで、C++ serializer は Python を見つけられない環境で実行します。準備だけでは iOS 推論は合格になりません。既存出力がある場合は再利用するか `--output build/ios-fixtures-next` など新しい場所を指定します。

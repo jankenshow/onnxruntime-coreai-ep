@@ -1,4 +1,7 @@
 #include "graph_reader.h"
+#include "runtime_signature.h"
+#include "boundary_capture.h"
+#include <set>
 #include "context_node.h"
 #include "coreai_ep/catalog.h"
 #include "coreai_ep/runtime.h"
@@ -17,6 +20,22 @@ static_assert(ORT_API_VERSION == 25 || ORT_API_VERSION == 27, "Supported build h
 namespace coreai_ep {
 namespace {
 constexpr auto kName = "CoreAIExecutionProvider";
+void record_assignment(const OrtApi& api, const std::filesystem::path& directory,
+                       const std::vector<const OrtNode*>& sources, const OrtNode* fused,
+                       const Artifact& artifact) {
+  if (directory.empty()) return;
+  auto nodes = nlohmann::json::array();
+  for (const auto* node : sources) {
+    const char *domain = nullptr, *op = nullptr;
+    check(api, api.Node_GetDomain(node, &domain));
+    check(api, api.Node_GetOperatorType(node, &op));
+    nodes.push_back({domain, op, node_names(api, node, false)});
+  }
+  nlohmann::json receipt{{"nodes", std::move(nodes)}, {"outputs", node_names(api, fused, false)},
+                         {"asset", {artifact.digest, artifact.function}}};
+  const auto text = receipt.dump();
+  write_text(directory / (sha256(text.data(), text.size()) + ".json"), text);
+}
 std::atomic<uint64_t> compiled{0}, runs{0}, incoming_bytes{0}, outgoing_bytes{0};
 std::atomic<uint64_t> generated_assets{0}, cache_hits{0}, repaired_entries{0};
 struct ContextError : std::runtime_error { using std::runtime_error::runtime_error; };
@@ -51,19 +70,21 @@ std::vector<size_t> positions(const std::vector<std::string>& wanted, const std:
 }
 struct ComputeInfo : OrtNodeComputeInfo {
   const OrtApi& api;
-  Graph graph;
+  RuntimeSignature graph;
   Artifact artifact;
   std::vector<size_t> input_positions, output_positions;
   std::shared_ptr<LoadedContext> context_owner;
   bool cpu_only;
+  bool release_after_run;
+  std::unique_ptr<BoundaryCapture> trace;
   std::mutex model_mutex;
   std::unique_ptr<RuntimeModel> model;
-  ComputeInfo(const OrtApi& api, Graph graph, Artifact artifact, const OrtNode* fused, bool cpu_only, bool deferred = false, std::shared_ptr<LoadedContext> owner = {})
+  ComputeInfo(const OrtApi& api, RuntimeSignature graph, Artifact artifact, const OrtNode* fused, bool cpu_only, bool deferred = false, std::shared_ptr<LoadedContext> owner = {},bool release_after_run = false)
       : OrtNodeComputeInfo{}, api(api), graph(std::move(graph)), artifact(std::move(artifact)),
         input_positions(positions(this->graph.inputs, node_names(api, fused, true))),
         output_positions(positions(this->graph.outputs, node_names(api, fused, false))),
-        context_owner(std::move(owner)), cpu_only(cpu_only) {
-    if (!deferred) model = std::make_unique<RuntimeModel>(this->artifact.path, this->artifact.function, cpu_only);
+        context_owner(std::move(owner)), cpu_only(cpu_only),release_after_run(release_after_run) {
+    if (!deferred&&!release_after_run) model = std::make_unique<RuntimeModel>(this->artifact.path, this->artifact.function, cpu_only);
     ort_version_supported = ORT_API_VERSION;
     CreateState = [](OrtNodeComputeInfo* self, OrtNodeComputeContext*, void** state) noexcept -> OrtStatus* {
       *state = self; return nullptr;
@@ -111,11 +132,17 @@ struct ComputeInfo : OrtNodeComputeInfo {
       outputs.push_back({artifact.outputs[i].c_str(), spec.shape.data(), spec.shape.size(), data, bytes});
       output_bytes += bytes;
     }
+    std::filesystem::path capture_folder;
+    if (trace) capture_folder = trace->begin(inputs, input_positions);
     {
       std::lock_guard lock(model_mutex);
-      if (!model) model = std::make_unique<RuntimeModel>(artifact.path, artifact.function, cpu_only);
-      model->run(inputs, outputs);
+      if(release_after_run){RuntimeModel transient(artifact.path,artifact.function,cpu_only);transient.run(inputs,outputs);}
+      else {
+        if (!model) model = std::make_unique<RuntimeModel>(artifact.path, artifact.function, cpu_only);
+        model->run(inputs, outputs);
+      }
     }
+    if (trace) trace->finish(capture_folder, outputs, output_positions);
     ++runs;
     incoming_bytes += input_bytes;
     outgoing_bytes += output_bytes;
@@ -130,7 +157,10 @@ struct Ep : OrtEp {
   std::unique_ptr<NativeCache> native_cache;
 #endif
   std::filesystem::path capture;
+  std::filesystem::path assignment_dir, boundary_dir;
   bool cpu_only = false;
+  bool release_after_run = false;
+  bool capture_full_only = false, capture_regions_only = false;
   bool context_enabled = false, context_embedded = false;
   std::filesystem::path context_path;
   std::string context_prefix;
@@ -153,12 +183,23 @@ struct Ep : OrtEp {
       throw std::runtime_error("cache_dir requires native compile_mode");
     }
     if (!manifest.empty()) catalog = std::make_unique<Catalog>(manifest);
+    const auto capture_scope=option(api,options,"capture_scope");
+    if(!capture_scope.empty()&&capture_scope!="all"&&capture_scope!="full"&&capture_scope!="regions")throw std::runtime_error("capture_scope must be all, full or regions");
+    capture_full_only=capture_scope=="full";capture_regions_only=capture_scope=="regions";
+    if(capture_regions_only && (!catalog || catalog->regions().empty()))throw std::runtime_error("regions capture requires a named-region catalog");
+    if(capture_full_only && mode=="native")throw std::runtime_error("full capture scope is preparation-only");
     capture = option(api, options, "capture_dir");
+    boundary_dir = option(api, options, "boundary_dir");
+    assignment_dir = option(api, options, "assignment_dir");
+    if(capture_regions_only && capture.empty())throw std::runtime_error("regions capture requires capture_dir");
     if (!capture.empty()) std::filesystem::create_directories(capture);
     const auto policy = option(api, options, "compute_policy");
     if (!policy.empty() && policy != "cpu_only" && policy != "default")
       throw std::runtime_error("compute_policy must be default or cpu_only");
     cpu_only = policy == "cpu_only";
+    const auto model_cache=option(api,options,"model_cache");
+    if(!model_cache.empty()&&model_cache!="retain"&&model_cache!="per_run")throw std::runtime_error("model_cache must be retain or per_run");
+    release_after_run=model_cache=="per_run";
     const auto enabled = config(api, options, "ep.context_enable");
     const auto embedded = config(api, options, "ep.context_embed_mode");
     if ((!enabled.empty() && enabled != "0" && enabled != "1") ||
@@ -167,6 +208,7 @@ struct Ep : OrtEp {
 #if ORT_API_VERSION < 27
     if (context_enabled) throw std::runtime_error("EPContext export is not enabled in the ORT API 25 runtime-only build");
 #endif
+    if(context_enabled && catalog && !catalog->regions().empty())throw ContextError("EPContext export for named-region catalogs is not enabled");
     context_path = config(api, options, "ep.context_file_path");
     context_prefix = config(api, options, "ep.context_node_name_prefix");
     ort_version_supported = ORT_API_VERSION;
@@ -193,6 +235,7 @@ struct Ep : OrtEp {
         // Normal graphs load models here; context workflows defer loading to
         // Compute, so export and structural validation need no specialization.
         std::vector<Graph> assigned;
+        std::vector<RuntimeSignature> boundaries;
         std::vector<Artifact> artifacts;
         std::vector<std::shared_ptr<LoadedContext>> owners;
         for (size_t i = 0; i < count; ++i) {
@@ -202,7 +245,10 @@ struct Ep : OrtEp {
           check(self.api, self.api.Graph_GetNodes(graphs[i], source_nodes.data(), source_nodes.size()));
           if (source_nodes.size() == 1 && is_context_node(self.api, source_nodes[0])) {
             auto [entry, owner] = self.restore_context(graphs[i], source_nodes[0]);
-            assigned.push_back(std::move(entry.graph)); artifacts.push_back(std::move(entry.artifact)); owners.push_back(std::move(owner));
+            record_assignment(self.api, self.assignment_dir, source_nodes, fused[i], entry.artifact);
+            boundaries.emplace_back(entry.graph);
+            if(self.context_enabled)assigned.push_back(std::move(entry.graph));
+            artifacts.push_back(std::move(entry.artifact)); owners.push_back(std::move(owner));
             continue;
           }
           auto graph = read_graph(self.api, graphs[i], self.context_enabled);
@@ -226,7 +272,9 @@ struct Ep : OrtEp {
           }
           if (!artifact) throw std::runtime_error("assigned graph has no matching Core AI artifact: snapshot=" +
               graph.fingerprint() + ", catalog=" + graph.catalog_fingerprint());
-          assigned.push_back(std::move(graph));
+          record_assignment(self.api, self.assignment_dir, source_nodes, fused[i], *artifact);
+          boundaries.emplace_back(graph);
+          if(self.context_enabled)assigned.push_back(std::move(graph));
           artifacts.push_back(std::move(*artifact));
           owners.push_back(nullptr);
         }
@@ -251,8 +299,11 @@ struct Ep : OrtEp {
           if (!self.context_embedded) publish_context(external, external_content);
         }
         std::vector<std::unique_ptr<ComputeInfo>> staged;
-        for (size_t i = 0; i < count; ++i)
-          staged.push_back(std::make_unique<ComputeInfo>(self.api, std::move(assigned[i]), std::move(artifacts[i]), fused[i], self.cpu_only, self.context_enabled || owners[i] != nullptr, owners[i]));
+        for (size_t i = 0; i < count; ++i) {
+          staged.push_back(std::make_unique<ComputeInfo>(self.api, std::move(boundaries[i]), std::move(artifacts[i]), fused[i], self.cpu_only, self.context_enabled || owners[i] != nullptr, owners[i],self.release_after_run));
+          if (!self.boundary_dir.empty())
+            staged.back()->trace = std::make_unique<BoundaryCapture>(self.boundary_dir, node_names(self.api, fused[i], true), node_names(self.api, fused[i], false));
+        }
         for (size_t i = 0; i < count; ++i) infos[i] = staged[i].release();
         for (size_t i = 0; i < staged_context.size(); ++i) context_nodes[i] = staged_context[i].release();
         compiled += count;
@@ -293,6 +344,39 @@ struct Ep : OrtEp {
       return {entry, found->second};
     } catch (const std::exception& e) { throw ContextError(e.what()); }
   }
+  void precompiled_regions(const OrtGraph* source,const std::vector<const OrtNode*>& nodes,OrtEpGraphSupportInfo* support) {
+    std::map<std::string,const OrtNode*> producers;std::map<const OrtNode*,size_t> ids;
+    for(const auto* node:nodes){size_t id=0;check(api,api.Node_GetId(node,&id));ids[node]=id;
+      for(const auto& name:node_names(api,node,false))if(!name.empty())producers.emplace(name,node);}
+    std::vector<std::vector<const OrtNode*>> selected;
+    std::vector<Partition> plan;
+    nlohmann::json diagnostics;
+    if (!capture.empty()) diagnostics = nlohmann::json::array();
+    for(const auto& region:catalog->regions()) {
+      std::set<const OrtNode*> members;bool present=true;
+      for(const auto& output:region.node_outputs){auto found=producers.find(output);if(found==producers.end()){present=false;break;}members.insert(found->second);}
+      if(!present)continue;
+      std::vector<const OrtNode*> ordered;for(auto* node:nodes)if(members.contains(node))ordered.push_back(node);
+      OrtGraph* view=nullptr;check(api,api.Graph_GetGraphView(source,ordered.data(),ordered.size(),&view));
+      std::unique_ptr<OrtGraph,decltype(api.ReleaseGraph)> owner(view,api.ReleaseGraph);
+      std::optional<Graph> graph;
+      try {graph=read_graph(api,view);} catch(const std::runtime_error&){continue;}
+      if(graph->catalog_fingerprint()!=region.key || !catalog->find(*graph))continue;
+      if (!capture.empty()) diagnostics.push_back({{"key",region.key},{"node_count",ordered.size()},{"inputs",graph->inputs},{"outputs",graph->outputs}});
+      Partition group;for(auto* node:ordered)group.push_back(ids.at(node));plan.push_back(group);selected.push_back(std::move(ordered));
+    }
+    // Validate the joint quotient before claiming any nodes. Independently
+    // schedulable regions can form a cycle when contracted together.
+    if(!valid_partition_plan(read_dependencies(api,nodes),plan))throw std::runtime_error("precompiled catalog regions create an invalid partition plan");
+    if(!capture.empty()) {
+      size_t covered=0;for(const auto& group:plan)covered+=group.size();
+      write_text(capture/"catalog-plan.json",nlohmann::json{{"regions",diagnostics},{"node_count",nodes.size()},{"covered_nodes",covered},
+        {"complete_coverage",covered==nodes.size()},{"acyclic",true},{"assigned",!capture_regions_only}}.dump(2)+"\n");
+    }
+    if(capture_regions_only)return;
+    for(const auto& region:selected){OrtNodeFusionOptions options{};options.ort_version_supported=ORT_API_VERSION;options.drop_constant_initializers=true;
+      check(api,ep_api.EpGraphSupportInfo_AddNodesToFuse(support,region.data(),region.size(),&options));}
+  }
   bool offer(const OrtGraph* source, const std::vector<const OrtNode*>& nodes, OrtEpGraphSupportInfo* support) {
     std::optional<Graph> graph;
     try { graph = read_graph(api, source); }
@@ -330,13 +414,15 @@ struct Ep : OrtEp {
                          OrtEpGraphSupportInfo* support, bool assign) {
     auto dependencies = read_dependencies(api, nodes);
     std::map<size_t, const OrtNode*> by_id;
-    nlohmann::json diagnostic{{"schema_version", 1}, {"algorithm", "quotient-greedy-v1"},
+    nlohmann::json diagnostic;
+    if (!capture.empty()) diagnostic = {{"schema_version", 1}, {"algorithm", "quotient-greedy-v1"},
       {"assignment", assign ? "native" : "diagnostic_only"},
       {"nodes", nlohmann::json::array()}, {"regions", nlohmann::json::array()}};
     for (size_t i = 0; i < nodes.size(); ++i) {
       by_id.emplace(dependencies[i].id, nodes[i]);
       std::string rejection;
-      dependencies[i].supported = native_candidate(source, {nodes[i]}, &rejection).has_value();
+      dependencies[i].supported = native_candidate(source, {nodes[i]}, capture.empty() ? nullptr : &rejection).has_value();
+      if (capture.empty()) continue;
       const char* op = nullptr;
       check(api, api.Node_GetOperatorType(nodes[i], &op));
       diagnostic["nodes"].push_back({{"id", dependencies[i].id}, {"op", op},
@@ -405,13 +491,15 @@ struct Ep : OrtEp {
       check(api, ep_api.EpGraphSupportInfo_AddNodesToFuse(support, &node, 1, &options));
     }
     if (has_context) return;
+    if(catalog && !catalog->regions().empty()) {precompiled_regions(source,nodes,support);return;}
 #ifdef COREAI_HAS_NATIVE_COMPILER
-    if (native_cache || !capture.empty()) {
+    if (native_cache || (!capture.empty() && !capture_full_only)) {
       native_partitions(source, nodes, support, native_cache != nullptr);
       if (native_cache) return;
     }
 #endif
     if (count && offer(source, nodes, support)) return;
+    if (capture_full_only) return;
     // Precompiled catalogs keep the existing full-graph / singleton contract.
     for (const auto* node : nodes) {
       OrtGraph* view = nullptr;

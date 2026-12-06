@@ -41,9 +41,17 @@ __pycache__/
 xcuserdata/
 *.xcuserstate
 
+# Local environment and Apple signing files at the repository root
+/.env
+/*.p8
+/*.p12
+/*.mobileprovision
+
 # Local plans and validation records
+/etc/archive/
 /etc/plans/
 /etc/reports/
+/etc/reviews/
 
 # Third-party source checkouts and their build products
 /third_packages/

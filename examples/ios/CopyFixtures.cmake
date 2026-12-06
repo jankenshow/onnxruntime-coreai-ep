@@ -1,0 +1,15 @@
+# Xcode's effective platform suffix is not reliably part of TARGET_BUNDLE_DIR
+# generator expressions. Use the actual product/resource paths of this build.
+if(NOT DEFINED FIXTURE_SOURCE OR NOT EXISTS "${FIXTURE_SOURCE}/suite.json")
+  message(FATAL_ERROR "Prepared fixture source is missing")
+endif()
+if("$ENV{TARGET_BUILD_DIR}" STREQUAL "" OR "$ENV{UNLOCALIZED_RESOURCES_FOLDER_PATH}" STREQUAL "")
+  message(FATAL_ERROR "Xcode product/resource environment is missing")
+endif()
+set(bundle_resources "$ENV{TARGET_BUILD_DIR}/$ENV{UNLOCALIZED_RESOURCES_FOLDER_PATH}")
+if(NOT bundle_resources MATCHES "coreai_ios_validation[.]app$")
+  message(FATAL_ERROR "Unexpected iOS validation product location")
+endif()
+file(REMOVE_RECURSE "${bundle_resources}/fixtures")
+file(MAKE_DIRECTORY "${bundle_resources}/fixtures")
+file(COPY "${FIXTURE_SOURCE}/" DESTINATION "${bundle_resources}/fixtures")

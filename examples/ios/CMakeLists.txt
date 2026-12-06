@@ -1,8 +1,9 @@
 set(COREAI_IOS_FIXTURES "${PROJECT_SOURCE_DIR}/build/ios-fixtures/fixtures" CACHE PATH "Prepared iOS validation fixtures")
 set(COREAI_IOS_ORT_FRAMEWORK "" CACHE PATH "Device slice onnxruntime.framework (optional for Core AI-only validation)")
 set(COREAI_IOS_BUNDLE_ID "org.onnxruntime.coreai.validation" CACHE STRING "Validation app bundle identifier")
+option(COREAI_IOS_INCREASED_MEMORY_LIMIT "Request a higher app memory limit on supported devices" OFF)
 if(NOT EXISTS "${COREAI_IOS_FIXTURES}/suite.json")
-  message(FATAL_ERROR "Prepare fixtures first: uv run python tools/prepare_ios_validation.py")
+  message(FATAL_ERROR "Prepare fixtures first: uv run python tools/fixtures/prepare_ios_validation.py")
 endif()
 add_executable(coreai_ios_validation MACOSX_BUNDLE ValidationApp.swift Validation.cc)
 target_include_directories(coreai_ios_validation PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include")
@@ -51,8 +52,12 @@ if(COREAI_IOS_ORT_FRAMEWORK)
   list(APPEND embedded_frameworks coreai_ep)
 endif()
 # Copy raw .aimodel directories as resources, without Xcode's model compilation step.
-set_source_files_properties("${COREAI_IOS_FIXTURES}" PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
-target_sources(coreai_ios_validation PRIVATE "${COREAI_IOS_FIXTURES}")
+# Mirror raw .aimodel resources in a script phase before app signing. Replacing
+# the directory in the same phase avoids stale weights and incremental-copy gaps.
+add_custom_command(TARGET coreai_ios_validation POST_BUILD
+  COMMAND "${CMAKE_COMMAND}" "-DFIXTURE_SOURCE=${COREAI_IOS_FIXTURES}"
+    -P "${CMAKE_CURRENT_SOURCE_DIR}/CopyFixtures.cmake"
+  VERBATIM)
 set_target_properties(coreai_ios_validation PROPERTIES
   Swift_LANGUAGE_VERSION 6
   XCODE_ATTRIBUTE_SWIFT_VERSION 6.0
@@ -62,6 +67,7 @@ set_target_properties(coreai_ios_validation PROPERTIES
   XCODE_ATTRIBUTE_PRODUCT_BUNDLE_IDENTIFIER "${COREAI_IOS_BUNDLE_ID}"
   XCODE_ATTRIBUTE_TARGETED_DEVICE_FAMILY "1,2"
   XCODE_ATTRIBUTE_CODE_SIGN_STYLE Automatic
+  XCODE_ATTRIBUTE_CODE_SIGN_ENTITLEMENTS ""
   XCODE_ATTRIBUTE_CODE_SIGNING_ALLOWED YES
   XCODE_ATTRIBUTE_CODE_SIGNING_REQUIRED YES
   XCODE_ATTRIBUTE_LD_RUNPATH_SEARCH_PATHS "@executable_path/Frameworks"
@@ -69,3 +75,7 @@ set_target_properties(coreai_ios_validation PROPERTIES
   XCODE_EMBED_FRAMEWORKS "${embedded_frameworks}"
   XCODE_EMBED_FRAMEWORKS_CODE_SIGN_ON_COPY TRUE
   XCODE_EMBED_FRAMEWORKS_REMOVE_HEADERS_ON_COPY TRUE)
+if(COREAI_IOS_INCREASED_MEMORY_LIMIT)
+  set_target_properties(coreai_ios_validation PROPERTIES
+    XCODE_ATTRIBUTE_CODE_SIGN_ENTITLEMENTS "${CMAKE_CURRENT_SOURCE_DIR}/Validation.entitlements")
+endif()

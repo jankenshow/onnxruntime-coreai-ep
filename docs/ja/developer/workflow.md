@@ -18,8 +18,8 @@
 
 | 段階 | 主な変更箇所・確認事項 |
 | --- | --- |
-| 契約 | `src/graph/graph.cc`: domain / schema / arity / 属性 / 型 / shape を定義 |
-| ORT 読取り | `src/plugin/graph_reader.cc`: 必要な属性・定数・optional 入力を取得。現状は属性付き node を拒否するため、validator だけの変更では不十分 |
+| 契約 | `src/graph/operators.cc` / `src/graph/graph.cc`: domain / schema / arity / 属性 / 型 / shape を定義 |
+| ORT 読取り | `src/plugin/graph_reader.cc`: 必要な属性・定数・optional 入力を取得。許可する属性型と immutable INT64 metadata を取得し、未許可属性は validator で拒否 |
 | IR 出力 | GraphIR の診断 IR と `src/compiler/native_serializer.cc` の両経路を実装 |
 | 対応判定 | 全体 / 部分 graph の検査、融合後境界、CPU 依存、暗黙入力を確認 |
 | Fixture | 単独、連鎖、broadcast、定数、複数出力、未対応隣接、拒否すべき条件を含める |

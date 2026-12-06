@@ -2,11 +2,15 @@
 
 [日本語](tools.md) | [English](../../en/reference/tools.md)
 
-[目次](../README.md)
+[目次](../README.md) · [ツールのディレクトリ構成](../../../tools/README.md)
 
 コマンドはリポジトリのルートで実行します。C++ CLI は [Mac build](../developer/build.md)で作ります。`graph.json` は ONNX そのものではなく、C++ Graph reader が出す GraphIR snapshot です。
 
 ## C++ CLI
+
+### coreai_onnx_probe
+
+`coreai_onnx_probe model.onnx input.json new-output-directory` はONNX CPUで指定したモデルを実行します。最適化・CPU arena・memory patternは無効、intra/inter-opは各1 threadです。入力JSONの `inputs` に名前・shape・float32/float64のdtype・JSONから相対指定したバイナリ `data_file`、`outputs` に取得する出力名の配列を渡します。バイナリ出力と実際のORT版を含む `outputs.json` を保存します。診断用custom op `coreai.ep.probe::ErfDouble` は昇格したグラフでC++の `std::erf` を使うためのもので、製品EPの対応演算ではありません。[SAM3の演算差の診断](../user/sam3-vision.md#pytorchとonnxの演算差を調べる)を参照してください。
 
 ### coreai_ep_tool
 
@@ -35,6 +39,8 @@ build/release/coreai_ep_compile graph.json --cache-dir build/compiler-cache
 ```
 
 最初の形式は新規 `.aimodel` directory を保存し、任意で catalog と serializer 用 IR を出力します。既存アセットは上書きしません。cache 形式は既存エントリを検査して再利用・修復し、key / asset / hit / repaired / I/O 名を JSON 出力します。CLI は `.onnx` を直接読みません。
+
+最初の形式には診断用の `--softmax-lowering primitive|registered` も指定できます。既定は従来の `primitive`。`registered` は登録済み SDK Softmax と安定化 fallback を保存し、異なる compiler identity とアセット digest を持ちます。cache 形式と runtime native compilation は従来方式を使います。候補の実推論合格は別途必要です。
 
 ### coreai_ep_smoke
 
@@ -77,14 +83,20 @@ upstream MLIR writer の制約を調べる開発用ターゲットです。出�
 | ツール | 引数と用途 |
 | --- | --- |
 | `tools/validate_local.py` | `--build`（既定build/release）、`--fixture-python`（現在のPython）、`--reference-python`、`--prepare-only`、`--timeout`（既定120秒）、相互排他の `--native` / `--native-compile` / `--partitions` / `--context`。詳細は [テスト](../developer/testing.md) |
-| `tools/prepare_ios_validation.py` | `--build`（既定build/release）、`--output`（既定build/ios-fixtures）。新規出力に6モデルと native アセット・期待値を準備 |
-| `tools/record_environment.py` | 必須 `--ort-root`, `--output`、任意 `--reference-python`。Mac SDK・ORT・参照 package の版と hash を記録。ORT1.27.0 の既定 layout 向け |
-| `tests/generate_onnx.py output` | 基本の ONNX fixture を生成。Core AI converter は import しない |
+| `tools/fixtures/prepare_ios_validation.py` | `--build`（既定build/release）、`--output`（既定build/ios-fixtures）。新規出力に6モデルと native アセット・期待値を準備 |
+| `tools/validation/validate_v2.py` | `--fixtures DIR --request request.json REPORT...` で元の検証要求と各policyの保存済み結果を照合。終了値は合格が0、不合格が1、記録の欠落・不整合が2 |
+| `tools/fixtures/prepare_branch_validation.py` | `--build DIR --output NEW_DIR`。4つのnativeアセットと2出力を持つ分岐・合流のv2 fixtureを作る |
+| `tools/fixtures/prepare_operator_validation.py --suite precision` | MatMul・Gemm・2方式のSoftmaxのv2 fixtureとnativeアセットを作成。各ケースを2種類の入力範囲で検証する。`--build DIR --output NEW_DIR` |
+| `tools/validation/compare_operator_graphir.py` | `--fixtures DIR --captures DIR --build DIR --output NEW_DIR`。precisionのGraphIRからONNXを独立再構成し、元のONNXと演算属性・接続・ORT CPU出力を照合 |
+| `tools/validation/compare_model_preparation.py` | `--fixtures DIR --original PATH --build DIR --output NEW_DIR`。元のViT ONNXまたはSAM3のexportディレクトリを指定して準備済みONNXと同じ入力でCPU比較する。任意の `--baseline-cache DIR` で既存のCPU基準を利用 |
+| `tools/fixtures/prepare_v2_model.py` | `--fixtures V1_DIR --model mixed\|vit_tiny\|sam3_vision --output NEW_DIR`。アセットと入力を再利用する。実モデルには上の比較で得た `--preparation PATH/summary.json` が必要 |
+| `tools/validation/record_environment.py` | 必須 `--ort-root`, `--output`、任意 `--reference-python`。Mac SDK・ORT・参照 package の版と hash を記録。ORT1.27.0 の既定 layout 向け |
+| `tests/fixtures/generate_onnx.py output` | 基本の ONNX fixture を生成。Core AI converter は import しない |
 
 ```sh
 uv run python tools/validate_local.py --native-compile --timeout 240
-uv run python tools/prepare_ios_validation.py --output build/ios-fixtures-next
-uv run python tools/record_environment.py \
+uv run python tools/fixtures/prepare_ios_validation.py --output build/ios-fixtures-next
+uv run python tools/validation/record_environment.py \
   --ort-root path/to/onnxruntime-1.27.0 --output build/environment.json
 ```
 
@@ -103,3 +115,32 @@ uv run --project reference/python python reference/python/check_native_asset.py 
 `validate_cpp_ir.py` は1つ以上の入力を受け、`--reference-asset path` は1入力の場合のみ参照アセットを保存します。`check_native_asset.py` は bytecode / versioned import / I/O / 定数を検証し、`--compile-dir` で新規 directory への ODIX lowering も確認します。これらは製品 runtime に組み込まず、参照 venv で実行します。
 
 iOS の準備・署名・配置スクリプトは [iOS CLI リファレンス](ios-cli.md)にまとめています。
+
+## ViT / transformer validation
+
+| Tool | Purpose |
+| --- | --- |
+| `tools/fixtures/prepare_vit_validation.py` | Checksum-verified pretrained ViT, fixed input specialization, C++ graph capture and native saving; `--download`, `--model`, `--build`, `--output`, optional `--reference-python`, `--run` |
+| `tools/fixtures/prepare_operator_validation.py` | 22 small numerical fixtures and native assets; `--build`, `--output`, optional `--reference-python`, `--run` |
+| `tools/validate_model.py` | Mac direct / ORT numerical rerun; `--fixtures`, `--output`, `--build`, `--policy cpu_only|default|both`, `--save-tensors`, `--low-memory` |
+| `coreai_model_validate` | `fixtures plugin cpu_only|default|cpu_reference report.json [--save-tensors] [--low-memory]`; shared Mac / iOS numerical harness |
+| `tools/common/model_support.py` | Host-only specialization / constant folding and local ORT library environment |
+
+[検証手順](../user/vit.md)。`ios_device.py` の `--fixtures` は build / deploy と smoke / run / collect の両方で同じものを指定します。
+
+## SAM3 vision ツール
+
+| Tool | Purpose / options |
+| --- | --- |
+| `tools/sam3/export_sam3_vision.py` | Full pretrained vision stages and source references; `--checkpoint`, `--output`, `--image-size`, `--query-chunk`, `--runs`, `--threads`, `--resume`, `--reference-precision`, `--refresh-references`; diagnostic `--stage`, `--save-boundaries` |
+| `tools/sam3/prepare_sam3_vision.py` | Complete ONNX external weights, 34 native assets, named-region catalog and binary fixtures; `--export`, `--output`, `--build`, `--reference-python`, `--resume`, `--reuse-prepared`, `--linear-layout`, `--softmax-lowering primitive|registered`, `--run` |
+| `tools/sam3/sam3_images.py` | 公開写真3枚のハッシュを確認。`--output`、不足分を取得する `--download`。クレジットと前処理を記録 |
+| `tools/sam3/prepare_sam3_images.py` | 公式前処理との完全一致・FP64のAttention 2経路を確認し、実画像の別suiteを作成。`--checkpoint`、`--prepared`、`--images`、`--output`、`--threads`。検証済みnativeアセットを変更せず再利用 |
+| `tools/sam3/diagnose_sam3.py` | PyTorch FP32のSDPA/分割Attentionと同じ層入力での元ONNX/prepared ONNXを比較。`--checkpoint`、`--export`、`--prepared`、`--fixtures`、`--build`、`--output`、`--run-index`、`--threads`、`--profiles-only` |
+| `tools/sam3/probe_sam3_fp64.py` | FP64で層の数学的意味とGELU定数の丸めを診断。`--checkpoint`、`--prepared`、`--diagnosis`、`--build`、`--output`、`--layers` |
+| `tools/fixtures/prepare_operator_validation.py --suite sam3` | 12 additional small operator probes |
+| SAM3 `prepare_sam3_vision.py from-onnx` / `prepare_sam3_images.py from-onnx` | 結合済みONNX・外部重み・前処理済みFP32入力からCPU基準用のv2 fixtureを作成。`--model`, `--inputs`, `--output` |
+| `tools/validate_model.py --reference-only` | v2はORT CPUの全出力・manifestを生成／再検証。v1は保存済み参照と比較する。 |
+| `coreai_ep_smoke --capture-scope regions` | Named-region coverage / quotient DAG verification without claiming partitions |
+
+[全手順と合格条件](../user/sam3-vision.md)。バイナリfixtureのdata_fileはsuite rootからの相対パスです。

@@ -1,6 +1,7 @@
 #include "coreai_ep/graph.h"
 #include <CommonCrypto/CommonDigest.h>
 #include <algorithm>
+#include <array>
 #include <cstring>
 #include <fstream>
 #include <iomanip>
@@ -71,12 +72,16 @@ Shape broadcast_shape(const Shape& a, const Shape& b) {
 }
 
 std::string sha256(const std::vector<uint8_t>& bytes) {
+  return sha256(bytes.data(), bytes.size());
+}
+
+std::string sha256(const void* data, size_t size) {
   CC_SHA256_CTX context;
   CC_SHA256_Init(&context);
   size_t offset = 0;
-  while (offset < bytes.size()) {
-    const auto chunk = static_cast<CC_LONG>(std::min<size_t>(bytes.size() - offset, UINT32_MAX));
-    CC_SHA256_Update(&context, bytes.data() + offset, chunk);
+  while (offset < size) {
+    const auto chunk = static_cast<CC_LONG>(std::min<size_t>(size - offset, UINT32_MAX));
+    CC_SHA256_Update(&context, static_cast<const uint8_t*>(data) + offset, chunk);
     offset += chunk;
   }
   std::vector<uint8_t> digest(CC_SHA256_DIGEST_LENGTH);
@@ -84,15 +89,33 @@ std::string sha256(const std::vector<uint8_t>& bytes) {
   return hex(digest);
 }
 
-nlohmann::json Graph::json() const {
+nlohmann::json Graph::json(bool include_data) const {
   nlohmann::json result{{"schema_version", 1}, {"opset", opset}, {"inputs", inputs}, {"outputs", outputs},
                         {"values", nlohmann::json::object()}, {"nodes", nlohmann::json::array()}};
   for (const auto& [name, v] : values)
     result["values"][name] = {{"shape", v.shape}, {"dtype", v.dtype}, {"constant", v.constant},
-                              {"overridable", v.overridable}, {"data_hex", hex(v.data)}};
-  for (const auto& n : nodes)
+                              {"overridable", v.overridable}, {"data_hex", include_data?hex(v.data):std::string()}};
+  for (const auto& n : nodes) {
+    auto attributes=n.attributes;
+    // ORT materializes schema defaults. Absent and explicit defaults must have
+    // the same catalog identity across host authoring and ORT API 25/27.
+    nlohmann::json defaults=nlohmann::json::object();
+    if(n.op=="Reshape")defaults={{"allowzero",0}};
+    if(n.op=="ReduceMean")defaults={{"keepdims",1}};
+    if(n.op=="Conv")defaults={{"auto_pad","NOTSET"},{"group",1},{"pads",{0,0,0,0}},{"dilations",{1,1}},{"strides",{1,1}}};
+    if(n.op=="ConvTranspose")defaults={{"auto_pad","NOTSET"},{"group",1},{"pads",{0,0,0,0}},{"dilations",{1,1}},{"strides",{1,1}},{"output_padding",{0,0}}};
+    if(n.op=="MaxPool")defaults={{"auto_pad","NOTSET"},{"pads",{0,0,0,0}},{"dilations",{1,1}},{"strides",{1,1}},{"ceil_mode",0},{"storage_order",0}};
+    if(n.op=="Pad")defaults={{"mode","constant"}};
+    if(n.op=="Split")defaults={{"axis",0}};
+    if(n.op=="Gemm")defaults={{"alpha",1.0},{"beta",1.0},{"transA",0},{"transB",0}};
+    if(n.op=="LayerNormalization")defaults={{"axis",-1},{"epsilon",1e-5f},{"stash_type",1}};
+    if(n.op=="Softmax")defaults={{"axis",-1}};
+    if(n.op=="Gather")defaults={{"axis",0}};
+    if(n.op=="Flatten")defaults={{"axis",1}};
+    for(const auto& [key,value]:defaults.items())if(attributes.contains(key)&&attributes[key]==value)attributes.erase(key);
     result["nodes"].push_back({{"op", n.op}, {"domain", n.domain}, {"schema", n.schema},
-                               {"inputs", n.inputs}, {"outputs", n.outputs}, {"attributes", n.attributes}});
+                               {"inputs", n.inputs}, {"outputs", n.outputs}, {"attributes", attributes}});
+  }
   return result;
 }
 
@@ -118,51 +141,69 @@ void Graph::validate() const {
   if (nodes.empty() || outputs.empty()) throw std::runtime_error("empty graph");
   std::set<std::string> defined;
   for (const auto& [name, v] : values) {
-    if (name.empty() || v.dtype != 1 || v.overridable) throw std::runtime_error("only immutable FP32 tensors are supported");
-    const auto bytes = element_count(v.shape) * sizeof(float);
+    if (name.empty() || (v.dtype != 1 && !(v.dtype == 7 && v.constant)) || v.overridable) throw std::runtime_error("only immutable FP32 tensors are supported");
+    const auto count = element_count(v.shape), width = v.dtype == 7 ? size_t(8) : sizeof(float);
+    if (count > std::numeric_limits<size_t>::max() / width) throw std::runtime_error("tensor byte size overflow");
+    const auto bytes = count * width;
     if (v.constant) {
       if (v.data.size() != bytes) throw std::runtime_error("initializer byte size mismatch");
       defined.insert(name);
     } else if (!v.data.empty()) throw std::runtime_error("runtime value contains constant data");
   }
   for (const auto& name : inputs) {
-    if (!values.contains(name) || !defined.insert(name).second) throw std::runtime_error("invalid graph input");
+    if (!values.contains(name) || values.at(name).dtype != 1 || !defined.insert(name).second) throw std::runtime_error("invalid graph input");
   }
   for (const auto& node : nodes) {
-    const bool binary = node.op == "Add" || node.op == "MatMul";
-    if ((!binary && node.op != "Relu") || !node.domain.empty() || !node.attributes.empty() ||
-        node.inputs.size() != (binary ? 2u : 1u) || node.outputs.size() != 1)
-      throw std::runtime_error("unsupported operator, attributes, or arity: " + node.op);
-    if ((node.op == "Add" && node.schema != 14) || (node.op == "MatMul" && node.schema != 13) ||
-        (node.op == "Relu" && node.schema != 14)) throw std::runtime_error("unverified operator schema");
     for (const auto& name : node.inputs)
-      if (!defined.contains(name)) throw std::runtime_error("missing or non-topological input: " + name);
-    const auto& a = values.at(node.inputs[0]);
-    auto expected = a.shape;
-    if (node.op == "Add") expected = broadcast_shape(a.shape, values.at(node.inputs[1]).shape);
-    if (node.op == "MatMul") {
-      const auto& b = values.at(node.inputs[1]);
-      if (a.shape.size() != 2 || b.shape.size() != 2 || a.shape[1] != b.shape[0])
-        throw std::runtime_error("MatMul requires matching rank-2 inputs");
-      expected = {a.shape[0], b.shape[1]};
+      if (!name.empty() && !defined.contains(name)) throw std::runtime_error("missing or non-topological input: " + name);
+    const auto expected = infer_node_shapes(node, values);
+    for(size_t i=0;i<node.outputs.size();++i) {
+      const auto& output=node.outputs[i];
+      if(!values.contains(output)||values.at(output).shape!=expected.at(i)||values.at(output).dtype!=1||!defined.insert(output).second)
+        throw std::runtime_error("invalid output or inferred shape mismatch");
     }
-    const auto& output = node.outputs[0];
-    if (!values.contains(output) || values.at(output).shape != expected || !defined.insert(output).second)
-      throw std::runtime_error("invalid output or inferred shape mismatch");
   }
   std::set<std::string> unique_outputs;
   for (const auto& name : outputs)
-    if (!defined.contains(name) || !unique_outputs.insert(name).second) throw std::runtime_error("invalid graph output");
+    if (!defined.contains(name) || values.at(name).dtype != 1 || !unique_outputs.insert(name).second) throw std::runtime_error("invalid graph output");
 }
 
+namespace {
+// Match the existing canonical JSON byte for byte without materializing the
+// weights as a hex JSON string, a full dump, and another byte-vector copy.
+std::string graph_digest(const nlohmann::json& metadata,const std::map<std::string,Value>& values) {
+  CC_SHA256_CTX context;CC_SHA256_Init(&context);
+  auto update=[&](const std::string& text){size_t offset=0;while(offset<text.size()){
+    auto count=static_cast<CC_LONG>(std::min<size_t>(text.size()-offset,UINT32_MAX));CC_SHA256_Update(&context,text.data()+offset,count);offset+=count;}};
+  auto key=[&](const std::string& name){update(nlohmann::json(name).dump());update(":");};
+  constexpr char digits[]="0123456789abcdef";std::array<char,8192> buffer;
+  update("{");bool first=true;
+  for(const auto& [name,value]:metadata.items()) {
+    if(!first)update(",");first=false;key(name);
+    if(name!="values"){update(value.dump());continue;}
+    update("{");bool first_value=true;
+    for(const auto& [tensor,spec]:value.items()) {
+      if(!first_value)update(",");first_value=false;key(tensor);update("{");bool first_field=true;
+      for(const auto& [field,data]:spec.items()) {
+        if(!first_field)update(",");first_field=false;key(field);
+        if(field!="data_hex"){update(data.dump());continue;}
+        update("\"");const auto& bytes=values.at(tensor).data;
+        for(size_t start=0;start<bytes.size();start+=buffer.size()/2){const auto count=std::min(buffer.size()/2,bytes.size()-start);
+          for(size_t i=0;i<count;++i){auto b=bytes[start+i];buffer[2*i]=digits[b>>4];buffer[2*i+1]=digits[b&15];}
+          CC_SHA256_Update(&context,buffer.data(),static_cast<CC_LONG>(count*2));}
+        update("\"");
+      }update("}");
+    }update("}");
+  }update("}");std::vector<uint8_t> digest(CC_SHA256_DIGEST_LENGTH);CC_SHA256_Final(digest.data(),&context);return hex(digest);
+}
+}
 std::string Graph::fingerprint() const {
-  const auto canonical = json().dump();
-  return sha256({canonical.begin(), canonical.end()});
+  return graph_digest(json(false),values);
 }
 
 std::string Graph::catalog_fingerprint() const {
   validate();
-  auto document = json();
+  auto document = json(false);
   document["catalog_identity_version"] = 1;
   for (const char* key : {"inputs", "outputs"})
     std::sort(document[key].begin(), document[key].end());
@@ -172,12 +213,15 @@ std::string Graph::catalog_fingerprint() const {
   std::sort(nodes.begin(), nodes.end(), [](const auto& a, const auto& b) {
     return a.at("outputs") < b.at("outputs");
   });
-  const auto canonical = document.dump();
-  return sha256({canonical.begin(), canonical.end()});
+  return graph_digest(document,values);
 }
 
 std::string Graph::coreai_mlir() const {
   validate();
+  for (const auto& node : nodes)
+    if (node.op != "Add" && node.op != "MatMul" && node.op != "Relu")
+      return "// Extended operator graph: see the adjacent GraphIR JSON snapshot.\n"
+             "// Use coreai_ep_compile --emit-ir for executable AICode.\n";
   std::ostringstream out;
   std::map<std::string, std::string> ids;
   out << "\"builtin.module\"() ({\n  \"coreai.graph\"() <{arg_attrs = [";
@@ -260,8 +304,12 @@ std::string directory_hash(const std::filesystem::path& directory) {
   std::sort(files.begin(), files.end());
   nlohmann::json index = nlohmann::json::array();
   for (const auto& file : files) {
-    auto bytes = read_text(directory / file);
-    index.push_back({file.generic_string(), sha256({bytes.begin(), bytes.end()})});
+    std::ifstream input(directory/file,std::ios::binary);if(!input)throw std::runtime_error("cannot read asset file");
+    CC_SHA256_CTX context;CC_SHA256_Init(&context);std::array<char,65536> buffer;
+    while(input){input.read(buffer.data(),buffer.size());if(input.gcount())CC_SHA256_Update(&context,buffer.data(),static_cast<CC_LONG>(input.gcount()));}
+    if(!input.eof())throw std::runtime_error("asset file read failed");
+    std::vector<uint8_t> digest(CC_SHA256_DIGEST_LENGTH);CC_SHA256_Final(digest.data(),&context);
+    index.push_back({file.generic_string(),hex(digest)});
   }
   auto text = index.dump();
   return sha256({text.begin(), text.end()});

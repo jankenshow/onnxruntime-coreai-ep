@@ -1,0 +1,18 @@
+[project]
+name = "coreai-sam3-export"
+version = "0.1.0"
+description = "Host-only pretrained SAM3 vision ONNX export; not a product dependency"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+  "torch==2.9.0",
+  "torchvision==0.24.0",
+  "transformers==5.9.0",
+  "safetensors==0.8.0",
+  "onnx==1.16.1",
+  "numpy==2.4.6",
+  "Pillow==13.0.0",
+]
+
+[tool.uv]
+package = false
+no-build-package = ["onnx"]

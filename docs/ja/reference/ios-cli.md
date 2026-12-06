@@ -26,6 +26,7 @@ uv run python scripts/build_onnxruntime_ios.py \
 | `--team ID` | アプリを自動署名。省略時は署名なし。with-validation-app が必要 |
 | `--bundle-id ID` | アプリ識別子の上書き。with-validation-app が必要 |
 | `--jobs N` | 正の並列数。既定4 |
+| `--increased-memory-limit` | with-validation-appで必要時だけメモリ上限拡張を要求。既定無効 |
 | `--dry-run` | コマンド表示だけ。clone / build / copy をしない |
 
 | 配置 | 内容 |
@@ -59,7 +60,7 @@ uv run python scripts/ios_device.py smoke --device DEVICE_ID
 | `deploy` | build → install。Team と端末が必要 |
 | `launch` | 通常 UI を起動。自動検証なし |
 | `run` | 1 policy の自動検証と JSON 回収 |
-| `smoke` | CPU only → default の順に自動検証・回収。最初の失敗で停止 |
+| `smoke` | CPU only → default の順に自動検証・回収。片方が失敗しても両方を調べ、最後に失敗を返す |
 | `collect` | 保存済み report の再回収・検査。run-id が必要 |
 
 | 引数 | 既定・用途 |
@@ -71,12 +72,15 @@ uv run python scripts/ios_device.py smoke --device DEVICE_ID
 | `--app path` | install 用の署名済み `.app`。既定は下記生成物。build / deploy の独自 app は拒否 |
 | `--xcframework path` | build / deploy に使うパッケージ。既定は各自が準備した `third_packages/onnxruntime-ios/onnxruntime.xcframework` |
 | `--jobs N` | build の並列数。既定4 |
+| `--increased-memory-limit` | build / deployで必要時だけIncreased Memory Limitを要求。既定無効。署名・installの必須条件にはしない |
 | `--timeout seconds` | 端末コマンドの上限。既定180。build 上限は1800秒 |
 | `--run-id ID` | run の明示 ID または collect の必須 ID。smoke と併用不可 |
 | `--policy cpu_only\|default` | run の policy。既定cpu_only。smoke は常に両方 |
 | `--dry-run` | 実行せずコマンドだけ表示 |
 
 生成 app は `build/ios-app/examples/ios/Release-iphoneos/coreai_ios_validation.app` です。
+
+メモリ上限拡張が必要な場合だけ、`deploy` に `--increased-memory-limit` を追加します。CMakeでは `COREAI_IOS_INCREASED_MEMORY_LIMIT=ON` に対応します。通常のCLIビルドはOFFを明示し、以前のON設定を引き継ぎません。このentitlementは対応端末で上限拡張を要求するもので、無制限のメモリを保証しません。[Apple仕様](https://developer.apple.com/documentation/bundleresources/entitlements/com.apple.developer.kernel.increased-memory-limit)を参照してください。
 
 ## 個人設定を管理対象外へ置く
 
@@ -107,3 +111,7 @@ uv run python scripts/ios_device.py smoke --device DEVICE_ID --timeout 600
 自動実行時だけ `COREAI_VALIDATION_RUN_ID` と `COREAI_VALIDATION_POLICY` をアプリへ渡します。アプリは `Documents/Validation/<run-id>/report.json` を保存して終了し、通常起動は手動 UI のままです。run ID は英数字・`_`・`-` の1～100文字です。
 
 ログ・回収 JSON・`summary.json` は `build/ios-device/<timestamp>-<id>` に保存します。deploy 成功はインストールまでの合格です。smoke / run の推論合格には期待 run ID / policy、Core AI 直接と ORT の両方、全9 case が必要です。異常終了時も report の回収を試みます。ハングや保存前のクラッシュには report がない場合があるため、console log を確認します。
+
+`--fixtures path/to/fixtures` で準備済みの追加モデルを同梱・検証できます。省略時は従来の9 case を要求します。[ViT の全手順](../user/vit.md)を参照してください。
+
+新しい `smoke` は最初に元のJournalへ `smoke-request.json` を書き、両policyの起動IDを固定します。`collect` はその起動IDから元の要求を特定し、起動ログのアプリ終了理由と照合して元のJournalの `smoke-result.json` を更新します。未回収のpolicy、別要求のreport、signal終了は全体終了2、両方回収済みで通常の検証FAILがあれば1、両方合格で0です。iOSアプリの数値検査は現在v1です。
