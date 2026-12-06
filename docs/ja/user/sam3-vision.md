@@ -2,7 +2,14 @@
 
 [日本語](sam3-vision.md) | [English](../../en/user/sam3-vision.md) · [目次](../README.md)
 
-**Macのv2では、受領したSAM3 visionのONNXからORT CPU基準を作成できます。** Core AI直接実行・EPとのv2比較は後続です。checkpointからのexport、FP64参照、過去の推論結果は下記のv1手順を参照してください。[検証設計](../developer/validation-design.md)
+**Mac v2でSAM3 visionの実画像3枚が合格しました。** FP32積和を分割し、LayerNormalizationをWelford方式で計算する事前生成アセットを使いました。`cpu_only`・`default` とも、結合済みONNXをORT CPUで実行した結果に対して全9出力が許容値内です。Core AI直接実行とEPは各ポリシーで54/54テンソルがビット一致しました。累積方法を変更する前は、1反復あたりそれぞれ8要素・35要素が許容値を超えていました。下記に新アセットの生成・検証手順を記載します。[数値判定の設計](../developer/validation-design.md)
+
+同じMacのORT CPUとCore AI EPについて、3画像・全出力のFP32要素を比較しました。各要素の許容値は `0.001 + 0.001 × abs(CPU出力)` です。右列は各要素の絶対差をその要素の許容値で割り、最大値を取ったもので、1以下が合格です。
+
+| ポリシー | 最大絶対差 | 絶対差 ÷ 許容値の最大 |
+| --- | ---: | ---: |
+| `cpu_only` | 0.00413513 | 0.98043 |
+| `default` | 0.00427246 | 0.35671 |
 
 対象は **SAM3（3.1を除く）の detector vision encoder** です。学習済みの32層 backbone、patch embedding、4段の FPN neck と位置エンコーディングを含みます。出力は `last_hidden_state` と `fpn_0`〜`fpn_3`、`position_0`〜`position_3` の9個です。text encoder、geometry/prompt encoder、mask decoder、別モジュールの tracker neck は含みません。
 
@@ -26,6 +33,35 @@ uv run python tools/validate_model.py --reference-only \
 モデル・入力・Macビルドのパスは手元のものに置き換えてください。合成入力にも `prepare_sam3_vision.py from-onnx` で同じ手順を使えます。準備時はモデル・重み・入力へのハードリンクを作り、ファイルシステムが対応しない場合は一度コピーします。
 
 `run/summary.json` は各入力に対応するmanifestを示します。manifestの `tensors` はONNXの公開出力順で、各出力の名前・型・shape・SHA-256を持ちます。FP32データはmanifestを基点とする `native/tensors/0-<添字>.bin` に保存します。後日、同じモデル・重み・入力・ORT環境で通常のv2製品検証を行うときは、`--baseline-cache build/sam3-cpu-v2/run/baselines` で再利用できます。ここでの終了0はCPU基準の生成または照合の成功を示します。
+
+## MacでFP32の積和と正規化を変更して比較する
+
+入力には、準備前後のORT CPU比較を終えた、登録済みSoftmaxのSAM3 v2製品検証fixtureを指定します。上記のCPU基準専用fixtureにはCore AIアセットが含まれないため、ここではcatalogと34アセットを持つfixtureが必要です。出力には新しいディレクトリを指定してください。
+
+v2製品検証fixtureを初めて用意する場合は、下記の実画像fixtureとexport済みの34段から生成します。
+
+```sh
+uv run python tools/validation/compare_model_preparation.py \
+  --fixtures build/sam3-vision-real-images/fixtures --original build/sam3-vision-export \
+  --baseline-cache build/sam3-cpu-v2/run/baselines --build build/mac-validation \
+  --output build/mac-v2-proof/sam3-preparation
+uv run python tools/fixtures/prepare_v2_model.py \
+  --fixtures build/sam3-vision-real-images/fixtures --model sam3_vision \
+  --preparation build/mac-v2-proof/sam3-preparation/summary.json --output build/mac-v2-proof/sam3
+```
+
+```sh
+cmake --build build/mac-validation --parallel 4
+uv run python tools/sam3/prepare_accumulation_trial.py \
+  --fixtures build/mac-v2-proof/sam3 --build build/mac-validation \
+  --scope full --layernorm-lowering welford --output build/sam3-step4-ordered/fixtures
+uv run python tools/validate_model.py \
+  --fixtures build/sam3-step4-ordered/fixtures --build build/mac-validation \
+  --baseline-cache build/sam3-cpu-v2/run/baselines \
+  --output build/sam3-step4-ordered/product --policy both --low-memory
+```
+
+準備ツールは先頭のConvの積和を128項、対象のGemmとMatMulを256項に分け、分割した積和の結果を順に加算するアセットをnativeコンパイラで生成します。Welford方式は正規化幅1,024以下のLayerNormalizationで、平均と分散の累積値をチャネル順に更新します。32チャネル分の更新をprivate関数にまとめ、その結果を次の32チャネルへ渡します。幅1,024を超える場合は中心化後の二乗平均を使います。`--scope stem` は先頭アセットだけの実験、`--layernorm-lowering centered` は元の正規化方式との比較に使います。`accumulation-trial.json` には変更前後の各アセットのSHA-256が残ります。`product/summary.json` が両ポリシーの総合判定です。
 
 ## 外部依存と重み
 

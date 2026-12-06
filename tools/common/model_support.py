@@ -2,6 +2,8 @@
 import json
 import errno
 import shutil
+import subprocess
+import sys
 import copy
 import os
 from pathlib import Path
@@ -39,6 +41,16 @@ def stage_file(source, destination):
         if error.errno not in (errno.EXDEV, errno.EOPNOTSUPP, errno.EPERM):
             raise
         shutil.copyfile(source, destination)
+
+
+def stage_external_weight(source, target):
+    # ORT checks the path of the opened external-weight file against the model
+    # directory. A hard link can resolve to a different fixture on macOS.
+    target.parent.mkdir(parents=True, exist_ok=True)
+    if sys.platform == "darwin":
+        if subprocess.run(["/bin/cp", "-c", source, target], capture_output=True).returncode == 0:
+            return
+    shutil.copyfile(source, target)
 
 
 def static_shape(value):

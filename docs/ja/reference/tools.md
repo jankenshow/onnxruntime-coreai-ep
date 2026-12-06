@@ -42,6 +42,8 @@ build/release/coreai_ep_compile graph.json --cache-dir build/compiler-cache
 
 最初の形式には診断用の `--softmax-lowering primitive|registered` も指定できます。既定は従来の `primitive`。`registered` は登録済み SDK Softmax と安定化 fallback を保存し、異なる compiler identity とアセット digest を持ちます。cache 形式と runtime native compilation は従来方式を使います。候補の実推論合格は別途必要です。
 
+同じ保存形式で `--fp32-accumulation blocked` と `--layernorm-lowering welford` を選べます。前者は対応するパッチConv、定数重みGemm、長いMatMulの内積を分割し、後者は正規化幅1,024以下でチャネル順に平均・分散を計算します。引数を省略するとそれぞれ `default`、`centered` になります。[SAM3での組み合わせと検証手順](../user/sam3-vision.md)
+
 ### coreai_ep_smoke
 
 ```sh
@@ -136,6 +138,7 @@ iOS の準備・署名・配置スクリプトは [iOS CLI リファレンス](i
 | `tools/sam3/prepare_sam3_vision.py` | Complete ONNX external weights, 34 native assets, named-region catalog and binary fixtures; `--export`, `--output`, `--build`, `--reference-python`, `--resume`, `--reuse-prepared`, `--linear-layout`, `--softmax-lowering primitive|registered`, `--run` |
 | `tools/sam3/sam3_images.py` | 公開写真3枚のハッシュを確認。`--output`、不足分を取得する `--download`。クレジットと前処理を記録 |
 | `tools/sam3/prepare_sam3_images.py` | 公式前処理との完全一致・FP64のAttention 2経路を確認し、実画像の別suiteを作成。`--checkpoint`、`--prepared`、`--images`、`--output`、`--threads`。検証済みnativeアセットを変更せず再利用 |
+| `tools/sam3/prepare_accumulation_trial.py` | 既存のSAM3 v2製品fixtureから、積和分割・正規化方式を指定してnativeアセットとcatalogを再生成します。各アセットの変更前後のSHA-256を記録します。[条件とコマンド](../user/sam3-vision.md) |
 | `tools/sam3/diagnose_sam3.py` | PyTorch FP32のSDPA/分割Attentionと同じ層入力での元ONNX/prepared ONNXを比較。`--checkpoint`、`--export`、`--prepared`、`--fixtures`、`--build`、`--output`、`--run-index`、`--threads`、`--profiles-only` |
 | `tools/sam3/probe_sam3_fp64.py` | FP64で層の数学的意味とGELU定数の丸めを診断。`--checkpoint`、`--prepared`、`--diagnosis`、`--build`、`--output`、`--layers` |
 | `tools/fixtures/prepare_operator_validation.py --suite sam3` | 12 additional small operator probes |
@@ -144,3 +147,33 @@ iOS の準備・署名・配置スクリプトは [iOS CLI リファレンス](i
 | `coreai_ep_smoke --capture-scope regions` | Named-region coverage / quotient DAG verification without claiming partitions |
 
 [全手順と合格条件](../user/sam3-vision.md)。バイナリfixtureのdata_fileはsuite rootからの相対パスです。
+
+## Mac v2の区間別診断
+
+製品検証で数値が合わないとき、同じ入力とpolicyでEPを1回再実行して各区間の入出力を採取します。次の例はSAM3 visionの実画像入力 `0` を対象にします。
+
+```sh
+uv run python tools/validation/diagnose_partitions.py \
+  --fixtures build/mac-v2-proof/sam3 --build build/mac-validation \
+  --result build/mac-v2-sam3-check --baseline-cache build/sam3-cpu-v2/run/baselines \
+  --model sam3_vision --input-id 0 --policy cpu_only --output build/sam3-region-diagnosis
+```
+
+`local` は、EPがその区間で出力した値と、**EPがその区間で受け取ったバイト列**を元のONNX区間に与えてORT CPUで計算した値との差です。`accumulated` は、同じEP区間出力と、**元の画像入力から**結合済みONNXをORT CPUで通して計算した同じ名前のテンソルとの差です。分岐のあるモデルでは、`first_exceedance` は記録に表示された依存順で最初に許容値を超えた区間を示します。両実行の全公開出力が元の製品検証とそれぞれビット一致したことも確認します。
+
+特定演算まで調べる場合は、元ONNXのゼロ始まりノード番号を `--probe-node 0 --probe-node 1` のように指定します。対象区間を追加出力付きでコンパイルし、その区間の元の出力がCore AIとORT CPUの各経路で再現した場合に、指定ノードの固定shape・FP32出力を照合します。中間値の公開で区間出力が変化した場合は診断未完了です。
+
+新規出力ディレクトリの `summary.json` に最大絶対誤差、許容値超過数、最初の超過要素を保存します。一時テンソルは終了時に削除します。診断の終了0は全比較が許容内、1は超過あり、2は診断未完了を示します。製品の合否は元の製品検証の `summary.json` で確認します。
+
+## SAM3のwindow attentionブロックに入った差を追跡する
+
+完走済みMac v2検証から、同じ画像のORT CPU経路とCore AI EP経路が対象ブロックに渡した入力を採取します。ブロックの全出力を照合し、許容値を超えた各座標について、2つの入力を同じ重みで計算したときのAttention・MLP・残差加算を調べます。
+
+```sh
+uv run python tools/sam3/trace_block_drift.py \
+  --fixtures build/mac-v2-proof/sam3 --build build/mac-validation \
+  --result build/mac-v2-sam3-check --baseline-cache build/sam3-cpu-v2/run/baselines \
+  --input-id 0 --policy default --block block_16 --output build/sam3-block-trace/block_16-default
+```
+
+`block_20` は `--policy cpu_only --block block_20` と新規の出力先で実行します。`summary.json` の `failing_coordinates` はNHWC順の座標です。`coreai` と `cpu` の各欄の差は、それぞれのバックエンドを固定して「EP経路の入力での値 − CPU経路の入力での値」を表します。`product_delta` は実際のEPブロック出力と元のORT CPUブロック出力の差です。`delta_with_cpu_input_mlp` は最後の残差加算でMLP項だけをCPU経路の入力で得た値に置き換えた場合の差です。診断の終了0は測定完了を示します。

@@ -1,5 +1,6 @@
 """Execute v2 FP32 fixtures on macOS and persist the request before starting inference."""
 import argparse
+from collections import Counter
 import fcntl
 import hashlib
 import json
@@ -152,6 +153,22 @@ def compare_case(case, directories, build):
     return rows
 
 
+def read_boundary(capture):
+    captured = {}
+    for role in ("inputs", "outputs"):
+        rows = json.loads((capture / (role + ".json")).read_text())
+        captured[role] = {t["name"]: t for t in rows}
+        require(len(rows) == len(captured[role]), "duplicate captured name")
+        require(len({t["position"] for t in rows}) == len(rows), "duplicate captured position")
+        for t in rows:
+            require(type(t["position"]) is int and t["position"] >= 0 and
+                    t["file"] == f"{role}-{t['position']}.bin", "invalid boundary position")
+            file = capture / t["file"]
+            require(file.stat().st_size == 4 * math.prod(t["shape"]) and file_hash(file) == t["sha256"],
+                    "captured boundary bytes mismatch")
+    return captured
+
+
 def replay_boundaries(case, build, root, folder, ep_tensors, cache, environment, env, policy,
                       directories, evidence, metrics):
     """Replay captured ORT inputs against the independent ONNX slice and its selected asset."""
@@ -163,18 +180,7 @@ def replay_boundaries(case, build, root, folder, ep_tensors, cache, environment,
         require({d.name for d in group.iterdir()} == {str(i) for i in range(repeats)}, "missing boundary repetitions")
         for repeat in range(repeats):
             capture = group / str(repeat)
-            captured = {}
-            for role in ("inputs", "outputs"):
-                rows = json.loads((capture / (role + ".json")).read_text())
-                captured[role] = {t["name"]: t for t in rows}
-                require(len(rows) == len(captured[role]), "duplicate captured name")
-                require(len({t["position"] for t in rows}) == len(rows), "duplicate captured position")
-                for t in rows:
-                    require(type(t["position"]) is int and t["position"] >= 0 and
-                            t["file"] == f"{role}-{t['position']}.bin", "invalid boundary position")
-                    file = capture / t["file"]
-                    require(file.stat().st_size == 4 * math.prod(t["shape"]) and file_hash(file) == t["sha256"],
-                            "captured boundary bytes mismatch")
+            captured = read_boundary(capture)
             region = regions[frozenset(captured["outputs"])]
             rid = region["id"]
             require((rid, repeat) not in seen, "duplicate region capture")
@@ -214,14 +220,10 @@ def replay_boundaries(case, build, root, folder, ep_tensors, cache, environment,
     require(len(seen) == len(case.model["regions"]) * repeats, "missing region captures")
 
 
-def direct_pipeline(case, root, build, folder, policy, env, metrics):
-    """Replay the catalog DAG. Only live intermediate tensor bytes outlast a stage worker."""
-    model, run = case.model, case.run
-    catalog = json.loads((root / model["catalog"]).read_text())["entries"]
+def pipeline_order(regions, catalog, input_names):
     stages = []
-    pending = list(model["regions"])
-    available = {t["name"] for t in run["inputs"]}
-    uses = {}
+    pending = list(regions)
+    available = set(input_names)
     while pending:
         for i, region in enumerate(pending):
             entry = catalog[region["catalog_key"]]
@@ -233,10 +235,19 @@ def direct_pipeline(case, root, build, folder, policy, env, metrics):
         require(available.isdisjoint(entry["graph_outputs"]), "duplicate direct pipeline value")
         available.update(entry["graph_outputs"])
         stages.append((region, entry))
-        for name in entry["graph_inputs"]:
-            uses[name] = uses.get(name, 0) + 1
+    return stages
+
+
+def direct_pipeline(case, root, build, folder, policy, env, metrics):
+    """Replay the catalog DAG. Only live intermediate tensor bytes outlast a stage worker."""
+    model, run = case.model, case.run
+    catalog = json.loads((root / model["catalog"]).read_text())["entries"]
+    input_names = {t["name"] for t in run["inputs"]}
+    stages = pipeline_order(model["regions"], catalog, input_names)
+    uses = Counter(name for _, entry in stages for name in entry["graph_inputs"])
     finals = {s["name"]: (i, s) for i, s in enumerate(run["outputs"])}
-    require(available.issuperset(finals), "missing direct pipeline output")
+    produced = {name for _, entry in stages for name in entry["graph_outputs"]}
+    require((input_names | produced).issuperset(finals), "missing direct pipeline output")
     out = folder / "tensors"
     out.mkdir(parents=True)
     receipts = {}

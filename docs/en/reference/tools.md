@@ -42,6 +42,8 @@ The first form writes a new `.aimodel` directory, optionally a catalog and seria
 
 The first form also accepts diagnostic `--softmax-lowering primitive|registered`. Default `primitive` preserves existing lowering. `registered` saves the SDK's registered Softmax with a stable fallback and uses a distinct compiler identity and asset digest. Cache mode and runtime native compilation retain existing lowering. The candidate still requires numerical inference acceptance.
 
+Offline asset generation also accepts `--fp32-accumulation blocked` for eligible patch Conv, constant-weight Gemm and long MatMul dot products, and `--layernorm-lowering welford` for channel-ordered statistics at normalization widths up to 1,024. The defaults are `default` and `centered`. [SAM3 profile and validation](../user/sam3-vision.md)
+
 ### coreai_ep_smoke
 
 ```sh
@@ -136,6 +138,7 @@ See [validation instructions](../user/vit.md). Pass the same `--fixtures` to `io
 | `tools/sam3/prepare_sam3_vision.py` | Complete ONNX external weights, 34 native assets, named-region catalog and binary fixtures; `--export`, `--output`, `--build`, `--reference-python`, `--resume`, `--reuse-prepared`, `--linear-layout`, `--softmax-lowering primitive|registered`, `--run` |
 | `tools/sam3/sam3_images.py` | Verify three pinned public photos; `--output`, optional `--download` for missing files; writes photo credits and preprocessing recipe |
 | `tools/sam3/prepare_sam3_images.py` | New real-photo suite with exact official-preprocessor agreement and two FP64 attention routes; `--checkpoint`, `--prepared`, `--images`, `--output`, `--threads`; reuses unchanged verified native assets |
+| `tools/sam3/prepare_accumulation_trial.py` | Builds a catalog and native assets with the selected FP32 accumulation and normalization from an existing SAM3 v2 product fixture. Records before/after SHA-256 for each asset. [Options and commands](../user/sam3-vision.md) |
 | `tools/sam3/diagnose_sam3.py` | PyTorch FP32 SDPA/chunked profiles and same-input original/prepared ONNX stage comparisons; `--checkpoint`, `--export`, `--prepared`, `--fixtures`, `--build`, `--output`, `--run-index`, `--threads`, `--profiles-only` |
 | `tools/sam3/probe_sam3_fp64.py` | Diagnostic FP64 stage semantics and GELU constant rounding; `--checkpoint`, `--prepared`, `--diagnosis`, `--build`, `--output`, `--layers` |
 | `tools/fixtures/prepare_operator_validation.py --suite sam3` | 12 additional small operator probes |
@@ -144,3 +147,33 @@ See [validation instructions](../user/vit.md). Pass the same `--fixtures` to `io
 | `coreai_ep_smoke --capture-scope regions` | Named-region coverage / quotient DAG verification without claiming partitions |
 
 See the [complete workflow and acceptance gates](../user/sam3-vision.md). Binary fixture `data_file` paths are relative to the suite root.
+
+## Diagnosing a Mac v2 partition
+
+To investigate a numerical failure, replay one product case under the same policy and capture the actual EP partition inputs and outputs. This example selects SAM3 vision image input `0`.
+
+```sh
+uv run python tools/validation/diagnose_partitions.py \
+  --fixtures build/mac-v2-proof/sam3 --build build/mac-validation \
+  --result build/mac-v2-sam3-check --baseline-cache build/sam3-cpu-v2/run/baselines \
+  --model sam3_vision --input-id 0 --policy cpu_only --output build/sam3-region-diagnosis
+```
+
+`local` compares each captured EP output with ORT CPU running the original ONNX partition on **the exact bytes that partition received from the EP**. `accumulated` compares the same EP output with the corresponding named tensor from the complete prepared ONNX model running on ORT CPU **from the original image input**. For a branched graph, `first_exceedance` identifies the first out-of-tolerance output in the reported dependency order. The diagnostic verifies that all public outputs from both instrumented runs match their respective product-run outputs bit for bit.
+
+To examine individual operations, pass zero-based source ONNX node indices, for example `--probe-node 0 --probe-node 1`. The diagnostic recompiles the region with those static FP32 outputs exposed. It verifies the original region outputs on both Core AI and ORT CPU before reporting the intermediate comparisons. If exposing an intermediate changes a region output, the diagnosis is incomplete.
+
+A new output directory contains `summary.json` with maximum absolute errors, out-of-tolerance counts and first failing elements. Temporary tensors are removed on exit. Diagnostic exit codes are 0 for all comparisons within tolerance, 1 for a numerical exceedance and 2 for an incomplete diagnosis. The original product run retains its own verdict.
+
+## Tracing an incoming difference through a SAM3 window attention block
+
+Use a completed Mac v2 run to capture the block inputs produced by the ORT CPU and Core AI EP paths for the same image. The trace checks the full block output and follows the attention, MLP and residual additions at each out-of-tolerance coordinate, applying both inputs to the same weights.
+
+```sh
+uv run python tools/sam3/trace_block_drift.py \
+  --fixtures build/mac-v2-proof/sam3 --build build/mac-validation \
+  --result build/mac-v2-sam3-check --baseline-cache build/sam3-cpu-v2/run/baselines \
+  --input-id 0 --policy default --block block_16 --output build/sam3-block-trace/block_16-default
+```
+
+For `block_20`, use `--policy cpu_only --block block_20` and a new output directory. In `summary.json`, `failing_coordinates` uses NHWC order. Within `coreai` or `cpu`, each signed difference is the value on the EP-path input minus the value on the CPU-path input, holding that backend fixed. `product_delta` compares the actual EP block output with the original ORT CPU block output. `delta_with_cpu_input_mlp` substitutes only the MLP term from the CPU-path input at the final residual addition and compares the resulting value with the original CPU output. Diagnostic exit code 0 indicates a completed measurement.

@@ -24,7 +24,7 @@
 
 ## リファレンス
 
-- [対応オペレータ・型・shape・検証範囲](reference/operators.md)
+- [対応するONNX演算子・型・shapeと、演算子別の実測誤差](reference/operators.md)
 - [Session 設定・catalog・キャッシュ・統計 ABI](reference/options.md)
 - [C++ CLI・Python 検証ツール・スクリプト一覧](reference/tools.md)
 - [iOS CLI の全 stage・引数・署名設定・結果回収](reference/ios-cli.md)

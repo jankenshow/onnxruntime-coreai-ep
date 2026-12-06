@@ -24,7 +24,7 @@ Run commands from the repository root unless stated otherwise. Replace `path/to/
 
 ## Reference
 
-- [Operators, types, shapes, and validation coverage](reference/operators.md)
+- [Supported ONNX operators, types, shapes and measured errors by operator](reference/operators.md)
 - [Session options, catalogs, caches, and statistics ABI](reference/options.md)
 - [C++ CLIs, Python validation tools, and scripts](reference/tools.md)
 - [All iOS CLI stages, arguments, signing, and collection](reference/ios-cli.md)

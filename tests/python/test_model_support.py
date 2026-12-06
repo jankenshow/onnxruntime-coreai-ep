@@ -1,13 +1,26 @@
 """Verify static specialization against the original ONNX execution."""
 import sys
 from pathlib import Path
+import tempfile
 import unittest
 import numpy as np
 import onnx
 from onnx import helper as h,numpy_helper,TensorProto as T
 from onnx.reference import ReferenceEvaluator
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from tools.common.model_support import specialize,graph_ir,fuse_static_linear
+from tools.common.model_support import specialize,graph_ir,fuse_static_linear,stage_external_weight
+
+
+class ExternalWeights(unittest.TestCase):
+    def test_staged_weight_has_its_own_file_in_the_model_directory(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            source = root / "weights.bin"
+            target = root / "models" / "weights.bin"
+            source.write_bytes(bytes(range(32)))
+            stage_external_weight(source, target)
+            self.assertFalse(source.samefile(target))
+            self.assertEqual(source.read_bytes(), target.read_bytes())
 
 
 class Specialization(unittest.TestCase):

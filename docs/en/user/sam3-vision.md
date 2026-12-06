@@ -2,7 +2,14 @@
 
 [日本語](../../ja/user/sam3-vision.md) | [English](sam3-vision.md) · [Contents](../README.md)
 
-**On Mac, v2 can generate ORT CPU baselines from a supplied SAM3 vision ONNX.** V2 direct and EP evaluation is pending. The later v1 sections cover checkpoint export, FP64 references and historical inference results. [Validation design](../developer/validation-design.md)
+**SAM3 vision passed Mac v2 on all three real images.** The precompiled assets use blocked FP32 dot products and Welford LayerNormalization. All nine outputs met tolerance against the combined ONNX running on ORT CPU under both `cpu_only` and `default`. Direct Core AI and the EP matched bit for bit on all 54 tensors per policy. The earlier assets exceeded tolerance on eight and 35 elements per repeat, respectively. Reproduction steps for the new assets are below. [Numerical validation design](../developer/validation-design.md)
+
+We compared every FP32 output element from the EP with ORT CPU on the same Mac across all three images. Each element has a tolerance of `0.001 + 0.001 × abs(CPU output)`. The last column gives the largest ratio of an element's absolute error to its own tolerance. A value of 1 or less passes.
+
+| Policy | Maximum absolute error | Maximum error-to-tolerance ratio |
+| --- | ---: | ---: |
+| `cpu_only` | 0.00413513 | 0.98043 |
+| `default` | 0.00427246 | 0.35671 |
 
 The target is the **SAM3 detector vision encoder, excluding SAM3.1**: all 32 pretrained backbone layers, patch embeddings, four FPN neck levels, and positional encodings. Its nine outputs are `last_hidden_state`, `fpn_0` through `fpn_3`, and `position_0` through `position_3`. Text, geometry/prompt encoders, mask decoder, and the separate tracker neck are excluded.
 
@@ -26,6 +33,35 @@ uv run python tools/validate_model.py --reference-only \
 Substitute your model, input and Mac build paths. For synthetic inputs, `prepare_sam3_vision.py from-onnx` accepts the same arguments. Preparation hard-links the model, weights and inputs, with a one-time copy on filesystems that cannot hard-link them.
 
 Each input in `run/summary.json` points to its manifest. The manifest lists output names, types, shapes and SHA-256 hashes in ONNX declaration order. Each FP32 file is stored at `native/tensors/0-<index>.bin` relative to its manifest. Pass `--baseline-cache build/sam3-cpu-v2/run/baselines` to a subsequent v2 product run with the same model, weights, inputs and ORT environment. Exit 0 for this command means the CPU baselines were generated or verified.
+
+## Compare FP32 accumulation and normalization on Mac
+
+Start from a registered-Softmax SAM3 v2 product fixture that passed the before/after ONNX preparation check on ORT CPU. The input fixture must include its catalog and 34 assets. Use fresh output directories.
+
+To create the v2 product fixture for the first time, use the real-image fixture and the 34 exported ONNX stages described below.
+
+```sh
+uv run python tools/validation/compare_model_preparation.py \
+  --fixtures build/sam3-vision-real-images/fixtures --original build/sam3-vision-export \
+  --baseline-cache build/sam3-cpu-v2/run/baselines --build build/mac-validation \
+  --output build/mac-v2-proof/sam3-preparation
+uv run python tools/fixtures/prepare_v2_model.py \
+  --fixtures build/sam3-vision-real-images/fixtures --model sam3_vision \
+  --preparation build/mac-v2-proof/sam3-preparation/summary.json --output build/mac-v2-proof/sam3
+```
+
+```sh
+cmake --build build/mac-validation --parallel 4
+uv run python tools/sam3/prepare_accumulation_trial.py \
+  --fixtures build/mac-v2-proof/sam3 --build build/mac-validation \
+  --scope full --layernorm-lowering welford --output build/sam3-step4-ordered/fixtures
+uv run python tools/validate_model.py \
+  --fixtures build/sam3-step4-ordered/fixtures --build build/mac-validation \
+  --baseline-cache build/sam3-cpu-v2/run/baselines \
+  --output build/sam3-step4-ordered/product --policy both --low-memory
+```
+
+The native compiler divides the patch convolution into 128-term dot products and eligible Gemm and MatMul operations into 256-term dot products. It adds the partial products in order. For normalization widths up to 1,024, Welford updates the mean and accumulated variance in channel order. A private function advances up to 32 channels at a time and passes the result to the next group. Larger widths use the centered sum of squares. Use `--scope stem` to change only the stem asset or `--layernorm-lowering centered` to keep the original normalization. `accumulation-trial.json` records the original and candidate SHA-256 for each asset. `product/summary.json` gives the combined verdict for the two policies.
 
 ## Dependencies and weights
 

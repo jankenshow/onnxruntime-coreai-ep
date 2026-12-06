@@ -9,6 +9,10 @@ inline constexpr auto kNativeProfile = "aicode-20260204-fp32-v1";
 struct NativeSerializationOptions {
   // Diagnostic opt-in until CPU/default numerical acceptance is established.
   bool registered_softmax = false;
+  // Bound FP32 partial products for patch convolutions, constant-weight Gemm and MatMul.
+  bool blocked_accumulation = false;
+  // Offline ordered normalization for up to 1024 features (larger widths use centered variance).
+  bool welford_layer_norm = false;
 };
 std::string native_compiler_identity(NativeSerializationOptions options = {});
 void validate_native_graph(const Graph& graph);

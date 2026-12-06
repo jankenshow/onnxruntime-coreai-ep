@@ -2,7 +2,7 @@
 
 [日本語](../../ja/developer/validation-design.md) | [English](validation-design.md) · [Contents](../README.md)
 
-**Revision 2026-12-06.** The Mac v2 runner captures and replays mixed-region tensors and feeds intermediate values between assets. ViT shape specialization and SAM3 stage stitching have been checked against the original ONNX on the same ORT CPU runtime. Core AI acceptance for these v2 fixtures and migration of the iOS runner are pending. [Running the tests](testing.md)
+**ViT and SAM3 vision passed Mac v2 under both policies.** SAM3 used the same 34 precompiled assets with ordered FP32 accumulation and registered Softmax for three real photos, nine outputs and two repeats. No element exceeded tolerance against ORT CPU. Direct Core AI and EP outputs were bit-identical. The next step is the iOS v2 runner and evaluation against device CPU baselines. [SAM3 conditions and reproduction](../user/sam3-vision.md)
 
 ## 1. Product boundary
 

@@ -2,7 +2,7 @@
 
 [日本語](validation-design.md) | [English](../../en/developer/validation-design.md) · [目次](../README.md)
 
-**2026-12-06改訂。** Macのv2実行器は、混在区間の実入出力採取と再実行、複数アセット間の中間値受け渡しに対応します。ViTの固定shape化とSAM3の34段結合は、変換前後のONNXを同じORT CPUで照合しました。両モデルのv2 Core AI実推論とiOSアプリのv2移行は検証中です。[実行手順](testing.md)
+**Mac v2ではViTとSAM3 visionが両policyで合格しました。** SAM3は新しいFP32積和・正規化と登録済みSoftmaxの同一34アセットを使用し、実画像3枚・9出力・2反復を検証しました。ORT CPUに対する超過は0要素、直接実行対EPはビット一致しました。次はiOSアプリのv2移行と実機CPU基準での評価です。[SAM3の条件と再現手順](../user/sam3-vision.md)
 
 ## 1. 製品が保証する境界
 
