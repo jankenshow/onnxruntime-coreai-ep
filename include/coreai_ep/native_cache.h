@@ -9,13 +9,16 @@ struct NativeCacheResult {
   bool hit = false;
   bool repaired = false;
 };
+
 class NativeCache {
- public:
-  explicit NativeCache(std::filesystem::path root, std::string compiler = native_compiler_identity());
+public:
+  explicit NativeCache(std::filesystem::path root,
+                       std::string compiler = native_compiler_identity());
   std::string key(const Graph& graph) const;
   NativeCacheResult get_or_create(const Graph& graph) const;
- private:
+
+private:
   std::filesystem::path root_;
   std::string compiler_;
 };
-}  // namespace coreai_ep
+} // namespace coreai_ep

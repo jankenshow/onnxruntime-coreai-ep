@@ -14,6 +14,25 @@
 
 実行手順は [テストガイド](testing.md)、各ツールは [リファレンス](../reference/tools.md)を参照してください。
 
+## コードの整形と静的解析
+
+リポジトリ直下で、Git管理中のソースを次のコマンドで整形できます。C/C++はLLVM 22の `clang-format`、PythonはBlack、SwiftはXcode付属の `swift-format` を使います。
+
+```sh
+git ls-files -z '*.cc' '*.h' | xargs -0 clang-format -i
+git ls-files -z '*.py' | xargs -0 uvx --python 3.12 black@23.12.1
+git ls-files -z '*.swift' | xargs -0 xcrun swift-format format --in-place
+```
+
+Pythonの静的解析にはRuffを使います。C++では、設定済みのMac用Ninjaビルドからコンパイルデータベースを生成すると、`clang-tidy` が各ターゲットと同じヘッダー・マクロを使って解析します。
+
+```sh
+git ls-files -z '*.py' | xargs -0 uvx ruff@0.15.15 check
+cmake -S . -B build/release -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
+SDKROOT="$(xcrun --sdk macosx --show-sdk-path)" \
+  "$(brew --prefix llvm)/bin/run-clang-tidy" -p build/release -j 4 '.*\.cc$'
+```
+
 ## 演算を追加する場合
 
 | 段階 | 主な変更箇所・確認事項 |

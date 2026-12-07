@@ -1,0 +1,9 @@
+Checks: >
+  -*,
+  clang-analyzer-*,
+  bugprone-suspicious-semicolon,
+  bugprone-use-after-move,
+  performance-for-range-copy,
+  readability-misleading-indentation,
+  readability-redundant-control-flow
+HeaderFilterRegex: '(^|/)(include/coreai_ep|src/plugin|examples/ios)/'

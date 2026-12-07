@@ -14,6 +14,25 @@
 
 See the [testing guide](testing.md) and [tool reference](../reference/tools.md) for commands.
 
+## Formatting and static analysis
+
+Run these commands from the repository root to format tracked sources. Use LLVM 22's `clang-format` for C/C++, Black for Python, and Xcode's `swift-format` for Swift.
+
+```sh
+git ls-files -z '*.cc' '*.h' | xargs -0 clang-format -i
+git ls-files -z '*.py' | xargs -0 uvx --python 3.12 black@23.12.1
+git ls-files -z '*.swift' | xargs -0 xcrun swift-format format --in-place
+```
+
+Use Ruff to lint Python. For C++, export the compilation database from a configured macOS Ninja build so that `clang-tidy` uses the same headers and definitions as each target.
+
+```sh
+git ls-files -z '*.py' | xargs -0 uvx ruff@0.15.15 check
+cmake -S . -B build/release -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
+SDKROOT="$(xcrun --sdk macosx --show-sdk-path)" \
+  "$(brew --prefix llvm)/bin/run-clang-tidy" -p build/release -j 4 '.*\.cc$'
+```
+
 ## Adding an operator
 
 | Stage | Main changes/checks |

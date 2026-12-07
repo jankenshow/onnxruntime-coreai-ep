@@ -16,18 +16,39 @@ def tensor(name, shape, data=None):
 
 
 def defaults(root):
-    x = tensor("x", [1], [2.])
-    w = tensor("w", [1], [4.])
+    x = tensor("x", [1], [2.0])
+    w = tensor("w", [1], [4.0])
     y = tensor("y", [1])
-    info = lambda n: h.make_tensor_value_info(n, TensorProto.FLOAT, [1])
-    graph = h.make_graph([h.make_node("Add", ["x","w"], ["y"], name="overridable_add")], "defaults",
-                         [info("x"),info("w")], [info("y")], [h.make_tensor("w", TensorProto.FLOAT, [1], [1.])])
-    onnx.save(h.make_model(graph, ir_version=8, opset_imports=[h.make_opsetid("",17)]), root / "defaults.onnx")
-    (root/"catalog.json").write_text(json.dumps({"schema_version":2,"entries":{}}))
-    runs = [dict(input_id=label, inputs=feed, outputs=[y], repeats=2)
-            for label, feed in (("default",[x]), ("override",[x,w]))]
-    return dict(name="defaults",model="defaults.onnx",catalog="catalog.json",scope="fallback",
-                profile_id="fp32-small-v1",regions=[],runs=runs)
+
+    def info(n):
+        return h.make_tensor_value_info(n, TensorProto.FLOAT, [1])
+
+    graph = h.make_graph(
+        [h.make_node("Add", ["x", "w"], ["y"], name="overridable_add")],
+        "defaults",
+        [info("x"), info("w")],
+        [info("y")],
+        [h.make_tensor("w", TensorProto.FLOAT, [1], [1.0])],
+    )
+    onnx.save(
+        h.make_model(graph, ir_version=8, opset_imports=[h.make_opsetid("", 17)]),
+        root / "defaults.onnx",
+    )
+    (root / "catalog.json").write_text(json.dumps({"schema_version": 2, "entries": {}}))
+
+    runs = [
+        dict(input_id=label, inputs=feed, outputs=[y], repeats=2)
+        for label, feed in (("default", [x]), ("override", [x, w]))
+    ]
+    return dict(
+        name="defaults",
+        model="defaults.onnx",
+        catalog="catalog.json",
+        scope="fallback",
+        profile_id="fp32-small-v1",
+        regions=[],
+        runs=runs,
+    )
 
 
 def generate(root, prepared=None):
@@ -42,20 +63,52 @@ def generate(root, prepared=None):
         source_asset = (catalog.parent / entry["asset"]).resolve()
         if not source_asset.is_relative_to(prepared.resolve()):
             raise ValueError("Prepared asset is outside fixture directory")
-        shutil.copytree(source_asset, root/"add.aimodel")
-        shutil.copyfile(prepared/"models/add.onnx", root/"add.onnx")
-        (root/"add.json").write_text(json.dumps({"schema_version":2,"entries":{key:dict(entry, asset="add.aimodel")}}))
-        y = tensor("y",[2,3])
-        run = dict(input_id="ones",repeats=2,inputs=[tensor(n,[2,3],[1.]*6) for n in ("x","w")],outputs=[y])
-        models.append(dict(name="add",model="add.onnx",catalog="add.json",scope="full",profile_id="fp32-small-v1",
-                           regions=[dict(id="add",catalog_key=key,nodes=[0],outputs=[y])],runs=[run]))
-    suite = dict(schema_version=2,validation_id="small-fp32-contract-v2",reference_role="onnx_cpu",models=models)
-    (root/"suite.json").write_text(json.dumps(suite,indent=2)+"\n")
+        shutil.copytree(source_asset, root / "add.aimodel")
+        shutil.copyfile(prepared / "models/add.onnx", root / "add.onnx")
+        (root / "add.json").write_text(
+            json.dumps(
+                {
+                    "schema_version": 2,
+                    "entries": {key: dict(entry, asset="add.aimodel")},
+                }
+            )
+        )
+
+        y = tensor("y", [2, 3])
+        run = dict(
+            input_id="ones",
+            repeats=2,
+            inputs=[tensor(n, [2, 3], [1.0] * 6) for n in ("x", "w")],
+            outputs=[y],
+        )
+        models.append(
+            dict(
+                name="add",
+                model="add.onnx",
+                catalog="add.json",
+                scope="full",
+                profile_id="fp32-small-v1",
+                regions=[dict(id="add", catalog_key=key, nodes=[0], outputs=[y])],
+                runs=[run],
+            )
+        )
+
+    suite = dict(
+        schema_version=2,
+        validation_id="small-fp32-contract-v2",
+        reference_role="onnx_cpu",
+        models=models,
+    )
+    (root / "suite.json").write_text(json.dumps(suite, indent=2) + "\n")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, required=True)
-    parser.add_argument("--prepared", type=Path, help="Prepared iOS fixtures containing models/add.onnx and catalogs/add.json")
+    parser.add_argument(
+        "--prepared",
+        type=Path,
+        help="Prepared iOS fixtures containing models/add.onnx and catalogs/add.json",
+    )
     args = parser.parse_args()
-    generate(args.output,args.prepared)
+    generate(args.output, args.prepared)

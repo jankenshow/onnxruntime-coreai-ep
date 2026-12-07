@@ -1,0 +1,5 @@
+BasedOnStyle: LLVM
+ColumnLimit: 100
+PointerAlignment: Left
+InsertBraces: true
+SeparateDefinitionBlocks: Always

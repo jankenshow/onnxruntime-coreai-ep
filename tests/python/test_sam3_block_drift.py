@@ -18,6 +18,7 @@ class BlockDrift(unittest.TestCase):
         packed = coordinate_rows(flat, "attention_projection", coords, layout)
         self.assertEqual([int(v[0]) for v in image], [6, 9, 2])
         self.assertEqual([int(v[0]) for v in packed], [6, 9, 4])
+
         scores = np.arange(16).reshape(4, 1, 2, 2)
         first = coordinate_rows(scores, "scores_0", coords, layout)
         second = coordinate_rows(scores, "scores_1", coords, layout)
@@ -28,10 +29,21 @@ class BlockDrift(unittest.TestCase):
 
     def test_weighted_terms_retain_sign_and_output_channel(self):
         gemms = {k: SimpleNamespace(input=["x", k]) for k in ("fc1", "fc2")}
-        weights = {"fc1": np.array([[2., 0.], [-1., 3.]]), "fc2": np.array([[0., 0.], [-2., 1.]])}
-        deltas = dict(norm2=np.array([1., 2.]), fc1=np.array([2., 5.]),
-                      gelu=np.array([2., 3.]), fc2=np.array([0., -1.]))
+        weights = {
+            "fc1": np.array([[2.0, 0.0], [-1.0, 3.0]]),
+            "fc2": np.array([[0.0, 0.0], [-2.0, 1.0]]),
+        }
+        deltas = dict(
+            norm2=np.array([1.0, 2.0]),
+            fc1=np.array([2.0, 5.0]),
+            gelu=np.array([2.0, 3.0]),
+            fc2=np.array([0.0, -1.0]),
+        )
+
         r = explain_mlp(deltas, 1, gemms, weights)
-        self.assertEqual(r["fc2_weighted_sum"], -1.)
-        self.assertEqual([(v["neuron"], v["contribution"]) for v in r["top_neurons"]], [(0, -4.), (1, 3.)])
-        self.assertEqual([v["fc1_weighted_sum"] for v in r["top_neurons"]], [2., 5.])
+        self.assertEqual(r["fc2_weighted_sum"], -1.0)
+        self.assertEqual(
+            [(v["neuron"], v["contribution"]) for v in r["top_neurons"]],
+            [(0, -4.0), (1, 3.0)],
+        )
+        self.assertEqual([v["fc1_weighted_sum"] for v in r["top_neurons"]], [2.0, 5.0])

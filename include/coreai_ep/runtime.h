@@ -4,16 +4,18 @@
 #include <mutex>
 #include <string>
 #include <vector>
+
 namespace coreai_ep {
 class RuntimeModel {
- public:
+public:
   RuntimeModel(const std::filesystem::path& path, const std::string& function, bool cpu_only);
   ~RuntimeModel();
   RuntimeModel(const RuntimeModel&) = delete;
   RuntimeModel& operator=(const RuntimeModel&) = delete;
   void run(const std::vector<CoreAITensor>& inputs, const std::vector<CoreAITensor>& outputs);
- private:
+
+private:
   void* handle_ = nullptr;
   std::mutex mutex_;
 };
-}  // namespace coreai_ep
+} // namespace coreai_ep

@@ -10,7 +10,7 @@ namespace coreai_ep {
 // Optional validation trace. Use the fused ORT names/positions independently of
 // the Core AI aliases so replay does not inherit a binding permutation.
 class BoundaryCapture {
- public:
+public:
   BoundaryCapture(const std::filesystem::path& root, std::vector<std::string> inputs,
                   std::vector<std::string> outputs)
       : inputs_(std::move(inputs)), outputs_(std::move(outputs)) {
@@ -19,9 +19,12 @@ class BoundaryCapture {
     std::filesystem::create_directories(directory_);
   }
 
-  std::filesystem::path begin(const std::vector<CoreAITensor>& tensors, const std::vector<size_t>& positions) {
+  std::filesystem::path begin(const std::vector<CoreAITensor>& tensors,
+                              const std::vector<size_t>& positions) {
     auto folder = directory_ / std::to_string(next_++);
-    if (!std::filesystem::create_directory(folder)) throw std::runtime_error("boundary capture already exists");
+    if (!std::filesystem::create_directory(folder)) {
+      throw std::runtime_error("boundary capture already exists");
+    }
     save(folder, "inputs", inputs_, tensors, positions);
     return folder;
   }
@@ -31,7 +34,7 @@ class BoundaryCapture {
     save(folder, "outputs", outputs_, tensors, positions);
   }
 
- private:
+private:
   static void save(const std::filesystem::path& folder, const std::string& role,
                    const std::vector<std::string>& names, const std::vector<CoreAITensor>& tensors,
                    const std::vector<size_t>& positions) {
@@ -43,12 +46,22 @@ class BoundaryCapture {
       std::ofstream stream(folder / filename, std::ios::binary);
       stream.write(static_cast<const char*>(t.data), t.byte_count);
       stream.close();
-      if (!stream) throw std::runtime_error("could not save boundary tensor");
+      if (!stream) {
+        throw std::runtime_error("could not save boundary tensor");
+      }
+
       Shape shape;
-      if (t.rank) shape.assign(t.shape, t.shape + t.rank);
-      entries.push_back({{"name", names.at(position)}, {"position", position}, {"shape", shape},
-                         {"dtype", "float32"}, {"file", filename}, {"sha256", sha256(t.data, t.byte_count)}});
+      if (t.rank) {
+        shape.assign(t.shape, t.shape + t.rank);
+      }
+      entries.push_back({{"name", names.at(position)},
+                         {"position", position},
+                         {"shape", shape},
+                         {"dtype", "float32"},
+                         {"file", filename},
+                         {"sha256", sha256(t.data, t.byte_count)}});
     }
+
     write_text(folder / (role + ".json"), entries.dump());
   }
 
@@ -56,4 +69,4 @@ class BoundaryCapture {
   std::vector<std::string> inputs_, outputs_;
   std::atomic<size_t> next_{0};
 };
-}  // namespace coreai_ep
+} // namespace coreai_ep

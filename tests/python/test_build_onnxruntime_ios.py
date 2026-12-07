@@ -8,7 +8,9 @@ import unittest
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
-spec = importlib.util.spec_from_file_location("ort_ios_build", ROOT / "scripts/build_onnxruntime_ios.py")
+spec = importlib.util.spec_from_file_location(
+    "ort_ios_build", ROOT / "scripts/build_onnxruntime_ios.py"
+)
 build = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(build)
 
@@ -20,13 +22,21 @@ class BuildScriptContracts(unittest.TestCase):
         self.root = Path(self.directory.name)
         self.source = self.root / "source"
         self.source.mkdir()
-        self.patches = patch.multiple(build, ROOT=self.root, SOURCE=self.source, OUTPUT=self.root / "output",
-                                      XCFRAMEWORK=self.root / "output/onnxruntime.xcframework")
+
+        self.patches = patch.multiple(
+            build,
+            ROOT=self.root,
+            SOURCE=self.source,
+            OUTPUT=self.root / "output",
+            XCFRAMEWORK=self.root / "output/onnxruntime.xcframework",
+        )
         self.patches.start()
         self.addCleanup(self.patches.stop)
 
     def git(self, *args):
-        return subprocess.check_output(["git", "-C", str(self.source), *args], text=True, stderr=subprocess.PIPE).strip()
+        return subprocess.check_output(
+            ["git", "-C", str(self.source), *args], text=True, stderr=subprocess.PIPE
+        ).strip()
 
     def checkout(self):
         self.git("init", "-q")
@@ -34,6 +44,7 @@ class BuildScriptContracts(unittest.TestCase):
         self.git("config", "user.name", "Build Script Test")
         self.git("config", "user.email", "build-test@example.invalid")
         self.git("config", "commit.gpgsign", "false")
+
         header = self.source / "include/onnxruntime/core/session/onnxruntime_c_api.h"
         header.parent.mkdir(parents=True)
         header.write_text("#define ORT_API_VERSION 25\n")
@@ -41,6 +52,7 @@ class BuildScriptContracts(unittest.TestCase):
         driver = self.source / "tools/ci_build/build.py"
         driver.parent.mkdir(parents=True)
         driver.write_text("# Test fixture only, not an ORT build.\n")
+
         self.git("add", ".")
         self.git("commit", "-qm", "Fixture")
         self.git("tag", "v1.25.1")
@@ -78,31 +90,70 @@ class BuildScriptContracts(unittest.TestCase):
             package = Path(command[-1])
             package.mkdir()
             with (package / "Info.plist").open("wb") as file:
-                plistlib.dump({"AvailableLibraries": [{"SupportedPlatform": "ios", "SupportedArchitectures": ["arm64"],
-                              "LibraryIdentifier": "ios-arm64", "LibraryPath": "onnxruntime.framework"}]}, file)
+                plistlib.dump(
+                    {
+                        "AvailableLibraries": [
+                            {
+                                "SupportedPlatform": "ios",
+                                "SupportedArchitectures": ["arm64"],
+                                "LibraryIdentifier": "ios-arm64",
+                                "LibraryPath": "onnxruntime.framework",
+                            }
+                        ]
+                    },
+                    file,
+                )
 
-        with patch.object(build, "run", side_effect=create_package), \
-             patch.object(build, "validate_framework", side_effect=RuntimeError("invalid new binary")):
+        with patch.object(build, "run", side_effect=create_package), patch.object(
+            build, "validate_framework", side_effect=RuntimeError("invalid new binary")
+        ):
             with self.assertRaisesRegex(RuntimeError, "invalid new binary"):
                 build.package_framework()
         self.assertEqual(previous.read_text(), "previous package\n")
 
     def test_device_selection_skips_arm64_simulator(self):
         with (self.root / "Info.plist").open("wb") as file:
-            plistlib.dump({"AvailableLibraries": [
-                {"SupportedPlatform": "ios", "SupportedPlatformVariant": "simulator", "SupportedArchitectures": ["arm64"],
-                 "LibraryIdentifier": "ios-arm64-simulator", "LibraryPath": "onnxruntime.framework"},
-                {"SupportedPlatform": "ios", "SupportedArchitectures": ["arm64"],
-                 "LibraryIdentifier": "ios-arm64", "LibraryPath": "onnxruntime.framework"},
-            ]}, file)
-        self.assertEqual(build.device_slice(self.root), Path("ios-arm64/onnxruntime.framework"))
+            plistlib.dump(
+                {
+                    "AvailableLibraries": [
+                        {
+                            "SupportedPlatform": "ios",
+                            "SupportedPlatformVariant": "simulator",
+                            "SupportedArchitectures": ["arm64"],
+                            "LibraryIdentifier": "ios-arm64-simulator",
+                            "LibraryPath": "onnxruntime.framework",
+                        },
+                        {
+                            "SupportedPlatform": "ios",
+                            "SupportedArchitectures": ["arm64"],
+                            "LibraryIdentifier": "ios-arm64",
+                            "LibraryPath": "onnxruntime.framework",
+                        },
+                    ]
+                },
+                file,
+            )
+
+        self.assertEqual(
+            build.device_slice(self.root), Path("ios-arm64/onnxruntime.framework")
+        )
 
     def test_xcframework_path_cannot_escape_package(self):
         with (self.root / "Info.plist").open("wb") as file:
-            plistlib.dump({"AvailableLibraries": [
-                {"SupportedPlatform": "ios", "SupportedArchitectures": ["arm64"],
-                 "LibraryIdentifier": "../outside", "LibraryPath": "onnxruntime.framework"},
-            ]}, file)
+            plistlib.dump(
+                {
+                    "AvailableLibraries": [
+                        {
+                            "SupportedPlatform": "ios",
+                            "SupportedArchitectures": ["arm64"],
+                            "LibraryIdentifier": "../outside",
+                            "LibraryPath": "onnxruntime.framework",
+                        },
+                    ]
+                },
+                file,
+            )
+
         with self.assertRaisesRegex(RuntimeError, "Invalid XCFramework"):
             build.device_slice(self.root)
 
